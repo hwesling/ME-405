@@ -3,15 +3,17 @@
 
 import cotask
 from array import array
-from pyb import Pin, Timer, USB_VCP, ADC, I2C
+from pyb import Pin, Timer, USB_VCP, ADC, I2C, ExtInt
 
 from motor import MotorDriver
 from encoder import Encoder
 from taskmotor import TaskMotor, ClosedLoop
 from taskuser import TaskUser
-from taskline_c import TaskLineC
+from taskline import TaskLine
 from imu_driver import BNO055
 from imu_calibration import load_calibration as load_imu_calibration, calibrate_imu
+from bumpsensor import Bump
+from racetrack import RaceTrack
 
 
 class Cell:
@@ -52,11 +54,11 @@ right_controller = ClosedLoop(-V_bat, V_bat)
 
 left_omega_sp = Cell(0.0)
 right_omega_sp = Cell(0.0)
-base_speed = Cell(5.0)
+base_speed = Cell(3.0)
 kp = Cell(0.2)                           # Observer feedback + discrete PI Kp = 0.5, Ki_s = 0.04
 ki_c = Cell(0.8)                         # Unstable at 2 rad/s: motor jitter and serial disconnect
 ki = Cell(ki_c.value*Ts)                 # DISCRETE KI VALUE -> Ki_s = Ki_c*Ts = (.8)(.05) = .04
-line_kp = Cell(0.5)
+line_kp = Cell(1)
 
 line_go = Cell(False)
 l_go = Cell(False)
@@ -71,6 +73,13 @@ man_done = Cell(False)
 l_data = array('f', [0] * (n_samples * 5))
 r_data = array('f', [0] * (n_samples * 5))
 calibration = Cell(None)
+
+race_start = Cell(False)      # Auto-starts this temporary S1 → S2 test.
+race_done = Cell(False)
+race_error = Cell(False)
+line_status = Cell(0)         # Placeholder; S1/S2 do not use it yet.
+line_lost = Cell(False)
+
 
 left_mot_task = TaskMotor(
     left_enc, left_mot, left_controller, "left", l_go, l_done, l_data,
@@ -87,6 +96,13 @@ user_task = TaskUser(
     calibration, channels, CALIBRATION_FILE, MIN_SPAN, man_go, man_done
 )
 
+bump_sensor = Bump()
+
+race_task = RaceTrack(
+    left_omega_sp, right_omega_sp, line_go, l_go, r_go,
+    line_status, race_start, bump_sensor, race_done, race_error,
+    man_go, man_done, left_enc, right_enc, line_lost
+)
 
 def startup_imu(i2c, imu):
     """Configure and calibrate before the scheduler is started."""
@@ -123,10 +139,10 @@ if __name__ == "__main__":
     startup_imu(i2c, imu)
 
     # imu now exists, so construct the task here rather than at global scope.
-    line_task = TaskLineC(
+    line_task = TaskLine(
         user_task.read_sensor_values, calibration, SENSOR_POSITIONS_MM,
         left_omega_sp, right_omega_sp, base_speed, line_kp,
-        line_go, l_go, r_go, imu, left_enc, right_enc, man_go, man_done
+        line_go, l_go, r_go, imu, left_enc, right_enc, man_go, man_done, line_lost
     )
 
     cotask.task_list.append(cotask.Task(
@@ -143,6 +159,10 @@ if __name__ == "__main__":
     ))
     cotask.task_list.append(cotask.Task(
         line_task.run(), name="line task", priority=1,
+        profile=True, period=line_period_ms
+    ))
+    cotask.task_list.append(cotask.Task(
+        race_task.run(), name="race track", priority=1,
         profile=True, period=line_period_ms
     ))
 
