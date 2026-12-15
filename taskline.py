@@ -12,6 +12,8 @@ S3_DEPART = 3
 S4_TURN_BACK = 4
 S5_FOLLOW_TARGET = 5
 S6_DONE = 6
+S7_SEARCH_TARGET = 7
+S8_START_MOTORS = 8
 
 
 class TaskLine:
@@ -37,18 +39,33 @@ class TaskLine:
         self.man_done = man_done
 
         # Lane-change settings. +1 is left; use -1 for a right lane change.
-        self.d = 0.20
+        self.romi_length_m = 0.16
+        self.line_spacing_m = 0.20
+        self.lane_change_forward_m = 0.74
+        self.wheel_track_m = 0.14  # PLACEHOLDER: measure between wheel centers
+        # Two equal circular arcs; centerline radius R = (x^2 + y^2)/(4y).
+        x = self.lane_change_forward_m
+        y = self.line_spacing_m
+        self.turn_radius_m = (x*x + y*y) / (4*y)
+        self.turn_ratio = ((self.turn_radius_m - self.wheel_track_m / 2) /
+                           (self.turn_radius_m + self.wheel_track_m / 2))
+        self.start_left_ticks = 0
+        self.start_right_ticks = 0
         self.turn_sign = -1
-        self.depart_after_s = 1.5
-        self.yaw_rate_sp = 1
-        self.yaw_kp = .3
-        self.timeout_s = 4
+        self.timeout_s = 20  # allows slow-speed travel; tune after testing
 
         self.change_time = 0
         self.back_timeout_s = 20
 
         self.wheel_radius = 0.035
         self.counts_per_rev = 1440
+        self.follow_ticks = self.romi_length_m * self.counts_per_rev / (2 * pi * self.wheel_radius)
+        # Each of the two arcs has heading change 2*atan(y/x).
+        from math import atan
+        arc_m = self.turn_radius_m * 2 * atan(y / x)
+        self.first_turn_ticks = arc_m * self.counts_per_rev / (2 * pi * self.wheel_radius)
+        self.second_turn_ticks = self.first_turn_ticks
+        self.motor_init_wait_us = 250_000
         self.max_wheel_speed = 15.0
         self.lost_line_sum = 0.20
         self.target_line_sum = 0.80
@@ -134,36 +151,47 @@ class TaskLine:
         self.r_go.value = True
 
 
-    def run_yaw_controller(self, yaw_rate_request):
-        # IMU yaw-rate P control: error becomes a wheel-speed correction.
-        yaw_rate = self.imu.yaw_rate_rad_s()
-        correction = self.yaw_kp * (yaw_rate_request - yaw_rate)
+    def remember_wheel_ticks(self):
+        self.start_left_ticks = self.left_enc.get_position()
+        self.start_right_ticks = self.right_enc.get_position()
 
-        self.left_sp.value = self.limit_wheel_speed(
-            self.base_speed.value - correction
-        )
-        self.right_sp.value = self.limit_wheel_speed(
-            self.base_speed.value + correction
-        )
+    def average_wheel_ticks(self):
+        left = self.left_enc.get_position() - self.start_left_ticks
+        right = self.right_enc.get_position() - self.start_right_ticks
+        return (left + right) / 2
+
+    def run_curve(self, turn_sign):
+        # Keep the wheel-speed ratio even when limiting the maximum speed.
+        outer = max(0.0, min(self.base_speed.value, self.max_wheel_speed))
+        ratio = max(0.0, min(self.turn_ratio, 1.0))
+        inner = outer * ratio
+        if turn_sign > 0:  # left turn
+            self.left_sp.value, self.right_sp.value = inner, outer
+        else:  # right turn
+            self.left_sp.value, self.right_sp.value = outer, inner
         self.l_go.value = True
         self.r_go.value = True
 
+    def check_line_clear(self, weights):
+        if not self.white_cleared:
+            if sum(weights) <= self.white_sum_max:
+                self.white_samples += 1
+            else:
+                self.white_samples = 0
+            if self.white_samples >= self.white_samples_required:
+                self.white_cleared = True
+                print("Original line cleared")
 
-    def update_lateral_displacement(self, now):
-        dt = ticks_diff(now, self.previous_update_time) / 1_000_000
-        self.previous_update_time = now
-        if dt <= 0:
+    def find_target(self):
+        weights = self.get_weights()
+        if weights is None:
+            self.finish_maneuver("Line calibration invalid")
             return
-
-        counts_to_rad = 2 * pi / self.counts_per_rev
-        left_omega = self.left_enc.get_velocity() * counts_to_rad * 1_000_000
-        right_omega = self.right_enc.get_velocity() * counts_to_rad * 1_000_000
-        forward_speed = self.wheel_radius * (left_omega + right_omega) / 2
-
-        psi = self.imu.heading_rad() - self.heading_start
-        psi = (psi + pi) % (2 * pi) - pi
-        self.lateral_displacement += forward_speed * sin(psi) * dt
-
+        self.check_line_clear(weights)
+        if sum(weights) >= self.target_line_sum:
+            print("Target line found")
+            self.run_line_controller(weights, sum(weights))
+            self.state = S5_FOLLOW_TARGET
 
     def run(self):
         while True:
@@ -173,8 +201,12 @@ class TaskLine:
                     # M was pressed: this is the only entry into the maneuver.
                     self.man_done.value = False
                     self.line_go.value = True
+                    self.left_sp.value = 0
+                    self.right_sp.value = 0
+                    self.l_go.value = True
+                    self.r_go.value = True
                     self.start_follow_time = ticks_us()
-                    self.state = S2_MAN_FOLLOW_START
+                    self.state = S8_START_MOTORS
                     print("Lane-change maneuver started")
 
                 elif self.line_go.value:
@@ -199,6 +231,16 @@ class TaskLine:
                     self.run_line_controller(weights, sum(weights))
 
 
+            elif self.state == S8_START_MOTORS:
+                # Give both motor tasks time to enable and zero their encoders.
+                # Keep the wheel setpoints at zero while they initialize.
+                if not self.man_go.value or not self.line_go.value:
+                    self.finish_maneuver("Lane-change maneuver cancelled")
+                elif ticks_diff(ticks_us(), self.start_follow_time) >= self.motor_init_wait_us:
+                    self.remember_wheel_ticks()
+                    self.state = S2_MAN_FOLLOW_START
+                    print("Following one Romi length: {:.0f} ticks".format(self.follow_ticks))
+
             elif self.state == S2_MAN_FOLLOW_START:
                 if not self.man_go.value or not self.line_go.value:
                     self.finish_maneuver("Lane-change maneuver cancelled")
@@ -209,71 +251,66 @@ class TaskLine:
                     else:
                         self.run_line_controller(weights, sum(weights))
 
-                        if (ticks_diff(ticks_us(), self.start_follow_time) /
-                                1_000_000 >= self.depart_after_s):
+                        if self.average_wheel_ticks() >= self.follow_ticks:
                             self.heading_start = self.imu.heading_rad()
                             self.lateral_displacement = 0.0
                             self.previous_update_time = ticks_us()
                             self.maneuver_start_time = self.previous_update_time
                             self.white_samples = 0
                             self.white_cleared = False
+                            self.remember_wheel_ticks()
                             self.state = S3_DEPART
-                            print("IMU departure started")
+                            print("First turn started")
 
 
             elif self.state == S3_DEPART:
                 now = ticks_us()
                 if not self.man_go.value or not self.line_go.value:
                     self.finish_maneuver("Lane-change maneuver cancelled")
-             ##   elif (ticks_diff(now, self.maneuver_start_time) /
-             ##           1_000_000 > self.timeout_s):
-             ##       self.finish_maneuver("Lane-change timeout")
+                elif ticks_diff(now, self.maneuver_start_time) / 1_000_000 > self.timeout_s:
+                    self.finish_maneuver("First turn timed out")
                 else:
-                    self.update_lateral_displacement(now)
-                    self.run_yaw_controller(self.turn_sign * self.yaw_rate_sp)
-
-                    if self.turn_sign * self.lateral_displacement >= self.d/2:
-                        self.change_time = now
-                        self.state = S4_TURN_BACK
-                        print("d = {:.3f} m; turn back".format(
-                            self.lateral_displacement
-                        ))
-
+                    self.run_curve(self.turn_sign)
+                    weights = self.get_weights()
+                    if weights is None:
+                        self.finish_maneuver("Line calibration invalid")
+                    else:
+                        self.check_line_clear(weights)
+                        travel = self.average_wheel_ticks()
+                        if travel >= self.first_turn_ticks:
+                            print("First turn: {:.0f} ticks; turn back".format(travel))
+                            self.remember_wheel_ticks()
+                            self.change_time = now
+                            self.state = S4_TURN_BACK
 
             elif self.state == S4_TURN_BACK:
                 now = ticks_us()
                 if not self.man_go.value or not self.line_go.value:
                     self.finish_maneuver("Lane-change maneuver cancelled")
-                elif (ticks_diff(now, self.change_time) /              ## if change times out safe exit
-                        1_000_000 > self.back_timeout_s):
+                elif ticks_diff(now, self.change_time) / 1_000_000 > self.back_timeout_s:
                     self.finish_maneuver("Target line missed")
                 else:
-                    self.update_lateral_displacement(now)
-                    self.run_yaw_controller(-self.turn_sign * self.yaw_rate_sp)
+                    self.run_curve(-self.turn_sign)
+                    self.find_target()
+                    if self.state == S4_TURN_BACK:
+                        travel = self.average_wheel_ticks()
+                        if travel >= self.second_turn_ticks:
+                            print("Second turn: {:.0f} ticks; search straight".format(travel))
+                            self.state = S7_SEARCH_TARGET
 
-                    weights = self.get_weights()
-
-                    if weights is None:
-                        self.finish_maneuver("Line calibration invalid")
-
-                    else:
-                        total = sum(weights)
-                        if not self.white_cleared:
-                            if total <= self.white_sum_max:
-                                self.white_samples += 1
-                            else:
-                                self.white_samples = 0
-
-                            if self.white_samples >= self.white_samples_required:
-                                self.white_cleared = True
-                                print("Original line cleared")
-
-                        if total >= self.target_line_sum:
-                            print("bingus")
-                            print("Target line found")
-                            self.run_line_controller(weights, total)
-                            self.state = S5_FOLLOW_TARGET
-
+            elif self.state == S7_SEARCH_TARGET:
+                now = ticks_us()
+                if not self.man_go.value or not self.line_go.value:
+                    self.finish_maneuver("Lane-change maneuver cancelled")
+                elif ticks_diff(now, self.change_time) / 1_000_000 > self.back_timeout_s:
+                    self.finish_maneuver("Target line missed")
+                else:
+                    speed = max(0.0, min(self.base_speed.value, self.max_wheel_speed))
+                    self.left_sp.value = speed
+                    self.right_sp.value = speed
+                    self.l_go.value = True
+                    self.r_go.value = True
+                    self.find_target()
 
             elif self.state == S5_FOLLOW_TARGET:
                 if not self.man_go.value or not self.line_go.value:
