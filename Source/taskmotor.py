@@ -13,7 +13,7 @@ S2_PRINT = 2
 N_SAMPLES = 101
 COUNTS_TO_RAD = 2*pi/1440
 
-# Paste MATLAB arrays from observer_output_check.py
+# MATLAB arrays from observer_output_check.py
 Ao = np.array([
     [3.550270598904896e-05, -1.5352171978371274, 0.0048798267467947748],
     [0.0048798267467947704, 0.7483046398689529, 0.00022018644547564163],
@@ -130,7 +130,7 @@ class TaskMotor:
                 # 1. Read CURRENT observer estimate before updating it.
                 self.omega_hat = self.x_hat[0]
                 
-                # 2. Controller uses the observer velocity feedback.
+                # 2. Existing controller still uses the ORIGINAL feedback for Step 3.
                 voltage = self.controller.run(active_omega_sp, self.omega_hat, self.test_kp, self.test_ki, dt)
                 
                 # 3. Convert command to duty and explicitly enforce driver limits.

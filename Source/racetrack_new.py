@@ -24,19 +24,19 @@ COUNTS_PER_REV = 1440
 # control until it reaches half the desired lateral spacing, turns back, and
 # reacquires the adjacent line.
 LANE_DIRECTION = -1            # +1 = left, -1 = right
-LANE_SPACING_M = 0.10
-LANE_FOLLOW_BEFORE_S = 1.5
+LANE_SPACING_M = 0.15
+LANE_FOLLOW_BEFORE_S = 1.0
 LANE_YAW_RATE_RAD_S = 1.0
-LANE_YAW_KP = 0.30
-LANE_TIMEOUT_S = 12.0
+LANE_YAW_KP = 0.35
+LANE_TIMEOUT_S = 10.0
 
 # Sensor thresholds use normalized blackness: white = 0.0, black = 1.0.
-LINE_LOST_SUM = 0.20
-LINE_SEEN_SUM = 0.80
-WHITE_SUM_MAX = 0.25
+LINE_LOST_SUM = 0.05
+LINE_SEEN_SUM = 1.2
+WHITE_SUM_MAX = 0.80
 BLACK_WEIGHT_MIN = 0.08
-WHITE_SAMPLES_REQUIRED = 3
-LINE_CONFIRM_S = 0.06
+WHITE_SAMPLES_REQUIRED = 1
+LINE_CONFIRM_S = 0.03
 DEFAULT_TIMEOUT_S = 10.0
 
 # Set False only if another task will set race_start.value = True.
@@ -296,15 +296,20 @@ class RaceTrack:
         forward_m_s = WHEEL_RADIUS_M * (left_omega + right_omega) / 2
         self.lateral_m += forward_m_s * sin(psi) * dt
 
-        if self.lane_departing:
-            self.yaw_hold(LANE_DIRECTION * LANE_YAW_RATE_RAD_S)
+        # Check for the white gap during BOTH the departure and return arcs.
+        # The original line can be cleared after the return has already begun.
+        if not self.original_line_cleared:
             if total <= WHITE_SUM_MAX:
                 self.white_samples += 1
             else:
                 self.white_samples = 0
+
             if self.white_samples >= WHITE_SAMPLES_REQUIRED:
                 self.original_line_cleared = True
                 print("Original line cleared")
+
+        if self.lane_departing:
+            self.yaw_hold(LANE_DIRECTION * LANE_YAW_RATE_RAD_S)
 
             if LANE_DIRECTION * self.lateral_m >= LANE_SPACING_M / 2:
                 self.lane_departing = False
@@ -312,9 +317,11 @@ class RaceTrack:
 
         else:
             self.yaw_hold(-LANE_DIRECTION * LANE_YAW_RATE_RAD_S)
+
             if self.original_line_cleared and total >= LINE_SEEN_SUM:
                 if self.line_seen_since is None:
                     self.line_seen_since = now
+                    print("Target line candidate")
                 elif ticks_diff(now, self.line_seen_since) >= LINE_CONFIRM_S * 1_000_000:
                     print("Target line acquired")
                     self.finish_action()

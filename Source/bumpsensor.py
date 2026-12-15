@@ -28,16 +28,3 @@ class Bump:
         """True if either normally-open bumper switch is currently pressed."""
         return (self.left_bump.value() == 0 or
                 self.right_bump.value() == 0)
-
-# Task
-class TaskBump:
-    def __init__(self, bump_sensor, bump_event):
-        self.bump_sensor = bump_sensor
-        self.bump_event = bump_event
-
-    def run(self):
-        while True:
-            if self.bump_sensor.pressed():
-                self.bump_event.value = True
-
-            yield 0

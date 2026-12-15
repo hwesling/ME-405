@@ -13,7 +13,7 @@ from taskline import TaskLine
 from imu_driver import BNO055
 from imu_calibration import load_calibration as load_imu_calibration, calibrate_imu
 from bumpsensor import Bump
-from racetrack_new import RaceTrack
+# from racetrack_new import RaceTrack
 
 
 class Cell:
@@ -22,7 +22,7 @@ class Cell:
         
 
 ser = USB_VCP()
-n_samples = 101
+n_samples = 20
 pwm_tim = Timer(1, freq=20_000)
 
 channels = [2, 4, 6, 8, 12, 1, 3, 5, 7, 9, 11, 13]
@@ -74,11 +74,11 @@ l_data = array('f', [0] * (n_samples * 5))
 r_data = array('f', [0] * (n_samples * 5))
 calibration = Cell(None)
 
-race_start = Cell(False)      # Auto-starts this temporary S1 → S2 test.
-race_done = Cell(False)
-race_error = Cell(False)
-line_status = Cell(0)         # Placeholder; S1/S2 do not use it yet.
-line_lost = Cell(False)
+# race_start = Cell(False)      # PC13 blue button sets this to True
+# race_done = Cell(False)
+# race_error = Cell(False)
+# line_status = Cell(0)         # Placeholder; S1/S2 do not use it yet.
+# line_lost = Cell(False)
 
 
 left_mot_task = TaskMotor(
@@ -102,19 +102,21 @@ bump_sensor = Bump()
 
 
 # Blue Nucleo user button (B1): PC13, active HIGH when pressed
-blue_button = pyb.Pin(pyb.Pin.cpu.C13, pyb.Pin.IN)
-
+blue_button = Pin(Pin.cpu.C13, Pin.IN, Pin.PULL_DOWN)
 
 def button_start_task():
-    was_pressed = False
+    was_pressed = bool(blue_button.value())
 
     while True:
         pressed = bool(blue_button.value())
 
-        # Start once per press. Holding the button cannot restart the race.
-        if pressed and not was_pressed and not race_done.value and not race_error.value:
-            print("Blue button pressed: starting racetrack")
-            race_start.value = True
+        # Start the same complete maneuver as pressing M in PuTTY.
+        # Only accept a press while Romi is idle.
+        if pressed and not was_pressed and not line_go.value:
+            print("Blue button pressed: starting TaskLine maneuver")
+            man_done.value = False
+            man_go.value = True
+            line_go.value = True
 
         was_pressed = pressed
         yield
@@ -155,13 +157,12 @@ if __name__ == "__main__":
     startup_imu(i2c, imu)
 
     # imu now exists, so construct the task here rather than at global scope.
-    race_task = RaceTrack(
-                          user_task.read_sensor_values, calibration, SENSOR_POSITIONS_MM,
-                          imu, bump_sensor, left_enc, right_enc,
-                          left_omega_sp, right_omega_sp,
-                          line_go, l_go, r_go,
-                          race_start, race_done, race_error
-                         )
+    line_task = TaskLine(
+        user_task.read_sensor_values, calibration, SENSOR_POSITIONS_MM,
+        left_omega_sp, right_omega_sp, base_speed, line_kp,
+        line_go, l_go, r_go, imu, left_enc, right_enc,
+        man_go, man_done, bump_sensor
+    )
 
     cotask.task_list.append(cotask.Task(
         left_mot_task.run(), name="left motor task", priority=2,
@@ -176,7 +177,7 @@ if __name__ == "__main__":
         profile=True, period=user_period_ms
     ))
     cotask.task_list.append(cotask.Task(
-        race_task.run(), name="race track", priority=1,
+        line_task.run(), name="line task", priority=1,
         profile=True, period=line_period_ms
     ))
     cotask.task_list.append(cotask.Task(
