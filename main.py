@@ -9,10 +9,12 @@ from motor import MotorDriver
 from encoder import Encoder
 from taskmotor import TaskMotor, ClosedLoop
 from taskuser import TaskUser
-from taskline_c import TaskLineC
+from taskline import TaskLine
 from imu_driver import BNO055
 from imu_calibration import load_calibration as load_imu_calibration
 from imu_calibration import calibrate_imu
+#from racetrack import RaceTrack
+
 
 
 class Cell:
@@ -46,6 +48,7 @@ V_bat = 7.2
 motor_period_ms = 50
 user_period_ms = 0
 line_period_ms = 30
+# race_period_ms = 
 
 left_controller = ClosedLoop(-V_bat, V_bat)
 right_controller = ClosedLoop(-V_bat, V_bat)
@@ -63,10 +66,35 @@ r_go = Cell(False)
 l_done = Cell(False)
 r_done = Cell(False)
 
-# These two flags are only for the complete M-command lane-change maneuver.
+# These two flags are for the complete M-command lane-change maneuver and also used by raetrack
 man_go = Cell(False)
 man_done = Cell(False)
 
+# race track flags
+#man_state = Cell(S0_IDLE)
+#man_foward_speed = Cell(0.0)
+#man_distance_mm = Cell(0.0)
+#man_turn_angle_rad = Cell(0.0)
+#
+#race_done = Cell(False)
+#race_error = Cell(False)
+
+
+# line to race
+#line_status = Cell(LINE_INVALID)
+
+# motor task to race encoder traveling
+left_ticks = Cell(0)
+right_tiks = Cell(0)
+
+
+
+
+
+
+
+
+# testing / data sharing
 l_data = array('f', [0] * (n_samples * 4))
 r_data = array('f', [0] * (n_samples * 4))
 calibration = Cell(None)
@@ -85,6 +113,7 @@ user_task = TaskUser(
     kp, ki, motor_period_ms, user_period_ms, V_bat, sensor_adc,
     calibration, channels, CALIBRATION_FILE, MIN_SPAN, man_go, man_done
 )
+
 
 
 def startup_imu(i2c, imu):
@@ -122,18 +151,20 @@ if __name__ == "__main__":
     startup_imu(i2c, imu)
 
     # imu now exists, so construct the task here rather than at global scope.
-    line_task = TaskLineC(
+    line_task = TaskLine(
         user_task.read_sensor_values, calibration, SENSOR_POSITIONS_MM,
         left_omega_sp, right_omega_sp, base_speed, line_kp,
         line_go, l_go, r_go, imu, left_enc, right_enc, man_go, man_done
     )
 
+    #race_track = RaceTrack()
+
     cotask.task_list.append(cotask.Task(
-        left_mot_task.run(), name="left motor task", priority=2,
+        left_mot_task.run(), name="left motor task", priority=3,
         profile=True, period=motor_period_ms
     ))
     cotask.task_list.append(cotask.Task(
-        right_mot_task.run(), name="right motor task", priority=2,
+        right_mot_task.run(), name="right motor task", priority=3,
         profile=True, period=motor_period_ms
     ))
     cotask.task_list.append(cotask.Task(
@@ -144,6 +175,9 @@ if __name__ == "__main__":
         line_task.run(), name="line task", priority=1,
         profile=True, period=line_period_ms
     ))
+  #  cotask.task_list.append(cotask.Task(race_track.run(), name="race track", priority=2, 
+   #     profile =True, period=race_period_ms
+   # ))
 
     try:
         while True:

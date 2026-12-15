@@ -14,7 +14,7 @@ S5_FOLLOW_TARGET = 5
 S6_DONE = 6
 
 
-class TaskLineC:
+class TaskLine:
     def __init__(self, read_values, calibration, positions,
                  left_sp, right_sp, base_speed, line_kp,
                  line_go, l_go, r_go, imu, left_enc, right_enc,
@@ -284,9 +284,6 @@ class TaskLineC:
                     if weights is None:
                         self.finish_maneuver("Line calibration invalid")
 
-                    elif all(weight >= self.black_weight_min for weight in weights):
-                        self.finish_maneuver("Stop bar detected")
-
                     elif sum(weights) < self.lost_line_sum:
                         self.finish_maneuver("Target line lost")
 
@@ -301,6 +298,6 @@ class TaskLineC:
 
 
             else:
-                self.finish_maneuver("TaskLineC state error")
+                self.finish_maneuver("TaskLine state error")
 
             yield self.state
