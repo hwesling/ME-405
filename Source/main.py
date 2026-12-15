@@ -13,7 +13,7 @@ from taskline import TaskLine
 from imu_driver import BNO055
 from imu_calibration import load_calibration as load_imu_calibration, calibrate_imu
 from bumpsensor import Bump
-from racetrack import RaceTrack
+from racetrack_new import RaceTrack
 
 
 class Cell:
@@ -54,11 +54,11 @@ right_controller = ClosedLoop(-V_bat, V_bat)
 
 left_omega_sp = Cell(0.0)
 right_omega_sp = Cell(0.0)
-base_speed = Cell(3.0)
+base_speed = Cell(5.0)
 kp = Cell(0.2)                           # Observer feedback + discrete PI Kp = 0.5, Ki_s = 0.04
 ki_c = Cell(0.8)                         # Unstable at 2 rad/s: motor jitter and serial disconnect
 ki = Cell(ki_c.value*Ts)                 # DISCRETE KI VALUE -> Ki_s = Ki_c*Ts = (.8)(.05) = .04
-line_kp = Cell(1)
+line_kp = Cell(0.5)
 
 line_go = Cell(False)
 l_go = Cell(False)
@@ -85,10 +85,12 @@ left_mot_task = TaskMotor(
     left_enc, left_mot, left_controller, "left", l_go, l_done, l_data,
     left_omega_sp, kp, ki, motor_period_ms, user_period_ms, V_bat, line_go
 )
+
 right_mot_task = TaskMotor(
     right_enc, right_mot, right_controller, "right", r_go, r_done, r_data,
     right_omega_sp, kp, ki, motor_period_ms, user_period_ms, V_bat, line_go
 )
+
 user_task = TaskUser(
     l_go, r_go, l_done, r_done, l_data, r_data, ser,
     left_omega_sp, right_omega_sp, base_speed, line_kp, line_go,
@@ -98,11 +100,25 @@ user_task = TaskUser(
 
 bump_sensor = Bump()
 
-race_task = RaceTrack(
-    left_omega_sp, right_omega_sp, line_go, l_go, r_go,
-    line_status, race_start, bump_sensor, race_done, race_error,
-    man_go, man_done, left_enc, right_enc, line_lost
-)
+
+# Blue Nucleo user button (B1): PC13, active HIGH when pressed
+blue_button = pyb.Pin(pyb.Pin.cpu.C13, pyb.Pin.IN)
+
+
+def button_start_task():
+    was_pressed = False
+
+    while True:
+        pressed = bool(blue_button.value())
+
+        # Start once per press. Holding the button cannot restart the race.
+        if pressed and not was_pressed and not race_done.value and not race_error.value:
+            print("Blue button pressed: starting racetrack")
+            race_start.value = True
+
+        was_pressed = pressed
+        yield
+
 
 def startup_imu(i2c, imu):
     """Configure and calibrate before the scheduler is started."""
@@ -139,11 +155,13 @@ if __name__ == "__main__":
     startup_imu(i2c, imu)
 
     # imu now exists, so construct the task here rather than at global scope.
-    line_task = TaskLine(
-        user_task.read_sensor_values, calibration, SENSOR_POSITIONS_MM,
-        left_omega_sp, right_omega_sp, base_speed, line_kp,
-        line_go, l_go, r_go, imu, left_enc, right_enc, man_go, man_done, line_lost
-    )
+    race_task = RaceTrack(
+                          user_task.read_sensor_values, calibration, SENSOR_POSITIONS_MM,
+                          imu, bump_sensor, left_enc, right_enc,
+                          left_omega_sp, right_omega_sp,
+                          line_go, l_go, r_go,
+                          race_start, race_done, race_error
+                         )
 
     cotask.task_list.append(cotask.Task(
         left_mot_task.run(), name="left motor task", priority=2,
@@ -158,12 +176,12 @@ if __name__ == "__main__":
         profile=True, period=user_period_ms
     ))
     cotask.task_list.append(cotask.Task(
-        line_task.run(), name="line task", priority=1,
+        race_task.run(), name="race track", priority=1,
         profile=True, period=line_period_ms
     ))
     cotask.task_list.append(cotask.Task(
-        race_task.run(), name="race track", priority=1,
-        profile=True, period=line_period_ms
+    button_start_task(), name="Blue Button Start", priority=1,
+    profile=True, period=20
     ))
 
     try:
