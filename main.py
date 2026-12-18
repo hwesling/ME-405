@@ -1,33 +1,30 @@
 """MECHA 15 - ROMI: motor, user, line, IMU, and bump tasks."""
 import cotask
 import gc
-from array import array
-
 gc.collect()
-
 from taskline import TaskLine
-
 gc.collect()
-
+from taskuser import TaskUser
+gc.collect()
+import cotask
+from array import array
 from time import sleep_ms
 from pyb import Pin, Timer, USB_VCP, ADC, I2C, Switch
+gc.collect()
 from motor import MotorDriver
 from encoder import Encoder
 from taskmotor import TaskMotor, ClosedLoop
-from taskuser import TaskUser
-
 gc.collect()
-
 from imu_driver import BNO055
 from imu_calibration import load_calibration as load_imu_calibration
 from imu_calibration import calibrate_imu
 from bumpsensor import Bump
-
 gc.collect()
 
 class Cell:
     def __init__(self, value=None):
         self.value = value
+
 
 ser = USB_VCP()
 n_samples = 101
@@ -52,17 +49,17 @@ bump_sensor = Bump()
 blue_button = Switch()
 
 V_bat = 7.2
-motor_period_ms = 50
+motor_period_ms = 40
 user_period_ms = 0
-line_period_ms = 30
+line_period_ms = 40
 left_controller = ClosedLoop(-V_bat, V_bat)
 right_controller = ClosedLoop(-V_bat, V_bat)
 left_omega_sp = Cell(0.0)
 right_omega_sp = Cell(0.0)
 base_speed = Cell(5.0)
 kp = Cell(0.3)
-ki = Cell(0.5)
-line_kp = Cell(0.5)
+ki = Cell(0.05)
+line_kp = Cell(0.2)
 line_go = Cell(False)
 l_go = Cell(False)
 r_go = Cell(False)
@@ -140,25 +137,42 @@ if __name__ == "__main__":
         line_task.run(), name="line task", priority=1,
         profile=True, period=line_period_ms
     ))
-    try:
-        print("Ready. Press the blue button to start the course.")
-        while blue_button():
-            sleep_ms(20)
-        while not blue_button():
-            sleep_ms(20)
-        man_done.value = False
-        man_go.value = True
-        line_go.value = True
-        print("Blue button pressed. Starting course.")
-        while True:
-            cotask.task_list.pri_sched()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        line_go.value = False
-        man_go.value = False
-        l_go.value = False
-        r_go.value = False
-        left_mot.disable()
-        right_mot.disable()
-        print(cotask.task_list.profile())
+try:
+    print("Romi is ready.")
+    print("Use B in the console to calibrate if needed.")
+    print("Press the blue button to start the course.")
+    # Only one button-started course run per reset.
+    course_started = False
+    # Require a new press if the button is already held.
+    button_was_pressed = bool(blue_button())
+    while True:
+        # Keep the user task and other scheduled tasks running
+        # while waiting for the button.
+        cotask.task_list.pri_sched()
+        button_pressed = bool(blue_button())
+        # Start only on a new button press.
+        if (
+            button_pressed
+            and not button_was_pressed
+            and not course_started
+        ):
+            if calibration.value is None:
+                print("No line calibration. Use B before starting.")
+            else:
+                # Save the heading at the start of the run.
+                line_task.button_heading = imu.heading_rad()
+                man_done.value = False
+                man_go.value = True
+                line_go.value = True
+                course_started = True
+                print("Blue button pressed. Starting course.")
+        button_was_pressed = button_pressed
+except KeyboardInterrupt:
+    pass
+finally:
+    line_go.value = False
+    man_go.value = False
+    l_go.value = False
+    r_go.value = False
+    left_mot.disable()
+    right_mot.disable()
