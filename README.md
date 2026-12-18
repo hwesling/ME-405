@@ -1,7 +1,3 @@
----
-layout: project
-title: ME 405 Romi Project
----
 [View the full project portfolio](https://hwesling.github.io/ME-405/)
 
 A brief introduction to our autonomous robot.
