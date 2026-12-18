@@ -10,9 +10,9 @@ A brief introduction to our autonomous robot.
 - [Software Design](#software-design)
 - [Demonstration Videos](#demonstration-videos)
 - [Results and Limitations](#results-and-limitations)
+- [Code Setup and Running](#code-setup-and-running)
 
 ## Project Overview
-### The project code can be found at:
 [View the ME-405 GitHub repository](https://github.com/hwesling/ME-405)
 
 Write your overview here.
@@ -36,3 +36,8 @@ Add links and describe the runs here.
 ## Results and Limitations
 
 Explain what Romi accomplished and what challenges remained.
+
+## Code Setup and Running
+
+Describe the main files, required hardware and dependencies,
+calibration, and how to start the robot.
