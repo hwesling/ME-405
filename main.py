@@ -8,7 +8,6 @@ from taskuser import TaskUser
 gc.collect()
 import cotask
 from array import array
-from time import sleep_ms
 from pyb import Pin, Timer, USB_VCP, ADC, I2C, Switch
 gc.collect()
 from motor import MotorDriver
@@ -49,17 +48,17 @@ bump_sensor = Bump()
 blue_button = Switch()
 
 V_bat = 7.2
-motor_period_ms = 40
+motor_period_ms = 50
 user_period_ms = 0
-line_period_ms = 40
+line_period_ms = 20
 left_controller = ClosedLoop(-V_bat, V_bat)
 right_controller = ClosedLoop(-V_bat, V_bat)
 left_omega_sp = Cell(0.0)
 right_omega_sp = Cell(0.0)
 base_speed = Cell(5.0)
 kp = Cell(0.3)
-ki = Cell(0.05)
-line_kp = Cell(0.2)
+ki = Cell(0.8)
+line_kp = Cell(0.5)
 line_go = Cell(False)
 l_go = Cell(False)
 r_go = Cell(False)
