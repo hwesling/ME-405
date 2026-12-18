@@ -1,6 +1,6 @@
 [View the full project portfolio](https://hwesling.github.io/ME-405/)
 
-A brief introduction to our autonomous robot.
+This project follows the work done on a two-wheeled, differential drive robot named Romi, created by Pololu Robotics. A detailed description of the project guidelines, course completion strategy, hardware and software specifications, and the final project results can all be found in the documentation below. Finally, the specifications to recreate this project are located at the end of this page.  
 
 ## Contents
 
@@ -15,7 +15,9 @@ A brief introduction to our autonomous robot.
 ## Project Overview
 [View the ME-405 GitHub repository](https://github.com/hwesling/ME-405)
 
-Write your overview here.
+Romi was designed to be a fully autonomous robot
+
+![View PDF](• (./game-track.pdf)
 
 ## Course Strategy
 
