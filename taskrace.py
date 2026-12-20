@@ -25,7 +25,6 @@ PIVOT_LEAD_TICKS = 20
 STATE_TIMEOUT_MS = 600000
 GARAGE_SETTLE_MS = 300          # Pause used by checked pivots (S31/S32).
 
-# --- Garage / bar / cup push (course_actions / course_sequence logic) ---
 GARAGE_APPROACH_DEG = 60        # Right turn from start heading that ends line following.
 GARAGE_TARGET_DEG = 89          # Garage alignment target, right of start heading.
 GARAGE_ALIGN_TOL_DEG = 2.0      # Alignment tolerance (needs 3 consecutive samples).
@@ -58,7 +57,6 @@ CUP_HEADING_GAIN = 2.0
 CUP_HEADING_LIMIT = 1.0
 CUP_SPEED = 5.0                 # rad/s for cup push and reverse.
 
-# --- Original TaskRace constants (after the cup push) ---
 AFTER_CUP_M = 3.5 * GRID
 TO_LOOP_M = 18 * GRID           # From end of CP3 turn to loop entry.
 LOOP_APPROACH_SPEED = 3.0
@@ -145,7 +143,6 @@ class TaskRace(TaskLine):
         self.last_loop_approach_report = None
         self.last_slalom_report = None
         self.slalom_armed = False
-        # Garage / cup state (course_actions logic)
         self.turn_settle_count = 0
         self.align_samples = 0
         self.bar_samples = 0
@@ -156,7 +153,6 @@ class TaskRace(TaskLine):
         self.exit_heading = 0.0
         self.line_heading = 0.0
         self.cup_heading = 0.0
-        # Checked pivot state (original)
         self.checked_turn_state = None
         self.checked_heading = 0.0
         self.checked_direction = 1
@@ -265,7 +261,6 @@ class TaskRace(TaskLine):
         self.change(state)
 
     def turn(self):
-        """Original pivot used by S13/S15/S21/S33/S34 (IMU heading)."""
         error = self.turn_dir * RIGHT_SIGN * wrap(self.target_heading - self.imu.heading_rad())
         garage = self.course_state in (S13_FACE_CP3, S15_FACE_LOOP,
                                        S33_FACE_SLALOM_SEARCH, S34_ALIGN_LOOP_EXIT)
@@ -398,7 +393,6 @@ class TaskRace(TaskLine):
                 h90 = wrap(h0 + RIGHT_SIGN * math.pi / 2)
                 h180 = wrap(h0 + RIGHT_SIGN * math.pi)
 
-                # ---------- Garage, bar and cup push (course_sequence) ----------
                 if s == S1_GARAGE_APPROACH:
                     # Follow the line until Romi has turned GARAGE_APPROACH_DEG
                     # right of the start heading.
@@ -532,7 +526,6 @@ class TaskRace(TaskLine):
                         # From here on: original TaskRace IMU-heading logic.
                         self.checked_pivot(S13_FACE_CP3, h90, 1, S14_TO_CP3)
 
-                # ---------- Original TaskRace after the cup push ----------
                 elif s == S13_FACE_CP3:
                     if self.turn(): self.change(S32_PIVOT_POST_SETTLE)
                 elif s == S14_TO_CP3:
