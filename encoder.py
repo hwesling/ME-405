@@ -1,4 +1,4 @@
-""" MECHA 15 - Romi """
+""" MECHA 15 - Harry """
 
 import pyb
 from time import ticks_us, ticks_diff   # Use to get dt value in update()
@@ -55,7 +55,7 @@ class Encoder:
            value of delta as determined within the update() method'''
         if self.dt == 0:
             return 0
-        return self.delta/self.dt
+        return self.delta/self.dt     # Units of ticks/s
     
     def zero(self):
         '''Sets the present encoder position to zero and causes future updates
