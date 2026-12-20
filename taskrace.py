@@ -1,4 +1,9 @@
-""" TaskRace """
+"""Course coordinator.
+TaskLine handles the initial lane change. The garage, black bar and cup push
+(S1-S12) use the logic from course_actions / course_sequence. From the CP3 turn
+onward (S13+) the original TaskRace IMU-heading logic is unchanged.
+The IMU heading decreases for a physical right turn.
+"""
 import math
 import time
 from taskline import TaskLine
@@ -17,9 +22,10 @@ GARAGE_TURN_TOL = math.radians(1)  # Tight settled heading for checked pivots.
 GARAGE_PIVOT_SPEED = 2.4
 PIVOT_MIN_SPEED = 1.8
 PIVOT_LEAD_TICKS = 20
-STATE_TIMEOUT_MS = 600000
+STATE_TIMEOUT_MS = 40000
 GARAGE_SETTLE_MS = 300          # Pause used by checked pivots (S31/S32).
 
+# --- Garage / bar / cup push (course_actions / course_sequence logic) ---
 GARAGE_APPROACH_DEG = 60        # Right turn from start heading that ends line following.
 GARAGE_TARGET_DEG = 89          # Garage alignment target, right of start heading.
 GARAGE_ALIGN_TOL_DEG = 2.0      # Alignment tolerance (needs 3 consecutive samples).
@@ -27,7 +33,7 @@ GARAGE_ALIGN_SPEED = 1.0        # Pivot speed while aligning to the garage headi
 GARAGE_ALIGN_SAMPLES = 3
 GARAGE_CENTER_M = 0.10          # Drive into the garage before the wall pivot.
 GARAGE_WALL_TURN_DEG = 80       # Right turn from garage heading to face the wall.
-GARAGE_EXIT_TURN_DEG = 80       # Left turn from wall heading to face the exit.
+GARAGE_EXIT_TURN_DEG = 90       # Left turn from wall heading to face the exit.
 GARAGE_ADVANCE_SPEED = 5.0      # Garage advance speed (course_speed).
 GARAGE_WALL_SPEED = 4.0         # Wall approach speed.
 GARAGE_REVERSE_SPEED = 2.0
@@ -52,6 +58,7 @@ CUP_HEADING_GAIN = 2.0
 CUP_HEADING_LIMIT = 1.0
 CUP_SPEED = 5.0                 # rad/s for cup push and reverse.
 
+# --- Original TaskRace constants (after the cup push) ---
 AFTER_CUP_M = 3.5 * GRID
 TO_LOOP_M = 18 * GRID           # From end of CP3 turn to loop entry.
 LOOP_APPROACH_SPEED = 3.0
@@ -60,13 +67,11 @@ LOOP_EXIT_M = 5 * GRID
 LOOP_SPEED_DROP = 1.0
 LOOP_EXIT_MIN_M = 2 * GRID
 LOOP_EXIT_BIAS_DEG = 8
-SLALOM_ENTRY_SPEED = 0.5
-SLALOM_MOTOR_KP = 1.0           # Motor speed-loop Kp while following the slalom.
-SLALOM_LINE_KP = 8.0            # Line-follow Kp while following the slalom.
+SLALOM_ENTRY_SPEED = 3.0
+SLALOM_MOTOR_KP = 0.7           # Motor speed-loop Kp while following the slalom.
 FINISH_MOTOR_KP = 0.5           # Motor Kp from the final turn / reverse onward.
-SLALOM_ENTRY_M = 5 * GRID
+SLALOM_ENTRY_M = 3 * GRID
 SLALOM_SEARCH_M = 5 * GRID
-SLALOM_EXIT_STRAIGHT_M = 3 * GRID
 SLALOM_ARM_DEG = 45
 SLALOM_END_TOL = math.radians(8)
 FINISH_REVERSE_M = 0.41
@@ -97,7 +102,6 @@ S22_REVERSE_FINISH = 22
 S23_DONE = 23
 S24_ERROR = 24
 S25_GARAGE_ALIGN = 25
-S26_SLALOM_STRAIGHT = 26
 S31_PIVOT_PRE_SETTLE = 31
 S32_PIVOT_POST_SETTLE = 32
 S33_FACE_SLALOM_SEARCH = 33
@@ -119,7 +123,6 @@ class TaskRace(TaskLine):
         self.bump_pressed = bump_pressed
         self.motor_kp = motor_kp      # Cell shared with the motor tasks
         self.motor_kp_default = None if motor_kp is None else motor_kp.value
-        self.line_kp_default = self.line_kp.value
         self.course_state = S0_LANE
         self.start_heading = None
         self.origin = (0, 0)
@@ -138,6 +141,7 @@ class TaskRace(TaskLine):
         self.last_loop_approach_report = None
         self.last_slalom_report = None
         self.slalom_armed = False
+        # Garage / cup state (course_actions logic)
         self.turn_settle_count = 0
         self.align_samples = 0
         self.bar_samples = 0
@@ -148,6 +152,7 @@ class TaskRace(TaskLine):
         self.exit_heading = 0.0
         self.line_heading = 0.0
         self.cup_heading = 0.0
+        # Checked pivot state (original)
         self.checked_turn_state = None
         self.checked_heading = 0.0
         self.checked_direction = 1
@@ -166,13 +171,10 @@ class TaskRace(TaskLine):
         if state == S20_SLALOM:
             self.slalom_armed = False
             self.set_motor_kp(SLALOM_MOTOR_KP)
-            self.set_line_kp(SLALOM_LINE_KP)
         elif state == S21_FACE_FINISH:
             self.set_motor_kp(FINISH_MOTOR_KP)
-            self.set_line_kp(self.line_kp_default)
         elif state == S23_DONE:
             self.set_motor_kp(self.motor_kp_default)
-            self.set_line_kp(self.line_kp_default)
         self.turn_settle_count = 0
         self.align_samples = 0
         self.bar_samples = 0
@@ -184,11 +186,6 @@ class TaskRace(TaskLine):
         if self.motor_kp is not None and value is not None:
             self.motor_kp.value = value
             print('Motor Kp:', value)
-
-    def set_line_kp(self, value):
-        if value is not None:
-            self.line_kp.value = value
-            print('Line Kp:', value)
 
     def distance(self):
         dl = self.left_enc.get_position() - self.origin[0]
@@ -207,7 +204,6 @@ class TaskRace(TaskLine):
         self.line_go.value = False
         self.man_go.value = False
         self.set_motor_kp(self.motor_kp_default)
-        self.set_line_kp(self.line_kp_default)
         self.course_state = S24_ERROR
 
     def hold(self, speed, heading, gain=HEADING_GAIN, limit=HEADING_LIMIT):
@@ -256,6 +252,7 @@ class TaskRace(TaskLine):
         self.change(state)
 
     def turn(self):
+        """Original pivot used by S13/S15/S21/S33/S34 (IMU heading)."""
         error = self.turn_dir * RIGHT_SIGN * wrap(self.target_heading - self.imu.heading_rad())
         garage = self.course_state in (S13_FACE_CP3, S15_FACE_LOOP,
                                        S33_FACE_SLALOM_SEARCH, S34_ALIGN_LOOP_EXIT)
@@ -388,6 +385,7 @@ class TaskRace(TaskLine):
                 h90 = wrap(h0 + RIGHT_SIGN * math.pi / 2)
                 h180 = wrap(h0 + RIGHT_SIGN * math.pi)
 
+                # ---------- Garage, bar and cup push (course_sequence) ----------
                 if s == S1_GARAGE_APPROACH:
                     # Follow the line until Romi has turned GARAGE_APPROACH_DEG
                     # right of the start heading.
@@ -457,7 +455,6 @@ class TaskRace(TaskLine):
                         self.change(S6_FACE_EXIT)
                     else:
                         self.hold(-GARAGE_REVERSE_SPEED, self.wall_heading)
-
                 elif s == S6_FACE_EXIT:
                     if self.turn_to_heading(self.exit_heading):
                         self.change(S7_FIND_EXIT)
@@ -521,6 +518,7 @@ class TaskRace(TaskLine):
                         # From here on: original TaskRace IMU-heading logic.
                         self.checked_pivot(S13_FACE_CP3, h90, 1, S14_TO_CP3)
 
+                # ---------- Original TaskRace after the cup push ----------
                 elif s == S13_FACE_CP3:
                     if self.turn(): self.change(S32_PIVOT_POST_SETTLE)
                 elif s == S14_TO_CP3:
@@ -631,12 +629,7 @@ class TaskRace(TaskLine):
                             self.last_slalom_report = now
                         if self.slalom_armed and heading_err <= SLALOM_END_TOL:
                             print('Slalom end: heading back at start')
-                            self.change(S26_SLALOM_STRAIGHT)
-
-                elif s == S26_SLALOM_STRAIGHT:
-                    self.hold(DRIVE_SPEED, h0)
-                    if self.distance() >= SLALOM_EXIT_STRAIGHT_M:
-                        self.begin_turn(S21_FACE_FINISH, wrap(h0 + RIGHT_SIGN * math.pi / 4),1)
+                            self.begin_turn(S21_FACE_FINISH, wrap(h0+RIGHT_SIGN*math.pi/4), 1)
                 elif s == S21_FACE_FINISH:
                     if self.turn(): self.change(S22_REVERSE_FINISH)
                 elif s == S22_REVERSE_FINISH:
