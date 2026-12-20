@@ -1,45 +1,97 @@
-[View the full project portfolio](https://hwesling.github.io/ME-405/)
+[View the published ME 4305 Romi portfolio](https://hwesling.github.io/ME-405/) · [Browse the project firmware on GitHub](https://github.com/hwesling/ME-405/tree/trin)
 
-This project follows the work done on a two-wheeled, differential drive robot named Romi, created by Pololu Robotics. A detailed description of the project guidelines, course completion strategy, hardware and software specifications, and the final project results can all be found in the documentation below. Finally, the specifications to recreate this project are located at the end of this page.  
+**MECHA 15 · Trinity Hamilton and Harry Wesling · Cal Poly**
 
 ## Contents
 
-- [Project Overview](#project-overview)
-- [Course Strategy](#course-strategy)
-- [Hardware and Sensors](#hardware-and-sensors)
-- [Software Design](#software-design)
-- [Demonstration Videos](#demonstration-videos)
-- [Results and Limitations](#results-and-limitations)
-- [Code Setup and Running](#code-setup-and-running)
+[Project Overview](#project-overview) · [Course Strategy](#course-strategy) · [Hardware and Sensors](#hardware-and-sensors) · [Software Design](#software-design) · [Demonstration Videos](#demonstration-videos) · [Results and Limitations](#results-and-limitations) · [Code Setup and Running](#code-setup-and-running)
 
 ## Project Overview
-[View the ME-405 GitHub repository](https://github.com/hwesling/ME-405)
 
-Romi was designed to be a fully autonomous robot
+We programmed a two-wheeled Pololu Romi to navigate an obstacle course under its own power. Starting at CP#0, the robot had to change lanes, enter a parking garage and touch its wall, push a cup into a marked target, complete a loop, weave through a slalom, and reverse into CP#8 at the starting location. A person could give the start signal. From its first motion onward, Romi had to choose its own wheel commands.
 
-![View PDF](• (./game-track.pdf)
+![Course map with the starting area, garage, cup target, loop and slalom](assets/game-track.png)
+
+The track presents two different steering problems. On tape, the robot can measure how far the line lies from its center. In the garage or while pushing the cup, there may be no tape under the chassis. Our strategy was to use reflectance for steering on tape, wheel rotation for travel distance, IMU heading for turns and off-line motion, and a physical switch for wall contact. The checkpoint dots give a reviewer places to time the run. The firmware advances on measurements it can make onboard.
 
 ## Course Strategy
 
-Explain the major maneuvers here.
+Romi records its heading at the start. The course controller calls this direction `h0`, with `h90` and `h180` measured 90° and 180° to its right. Reusing these references gives the robot a direction to steer toward when it leaves the tape.
+
+| Segment | How Romi drives | What triggers the next maneuver |
+| --- | --- | --- |
+| Lane change, CP#0 to CP#1 | Follow the tape for 0.16 m. Drive a right arc, then a left arc by commanding different inner and outer wheel speeds. Each arc uses a wheel-count target. | During the second arc, a stripe with sufficient peak and contrast gives a valid centroid. The line controller immediately steers onto it and sets `new_line`. If the second arc ends first, the robot continues a shallow curved search. |
+| Garage approach, past CP#2 | Follow the new lane. Arm the entrance after 0.16 m and look for a heading between 60° and 120° right of the start. | Pivot to `h90` as needed. Stop for 300 ms and check the heading again. When the settled error is within 1°, advance 0.18 m into the garage. |
+| Wall contact and exit | Turn to `h180`, settle, then drive until either bumper closes. Reverse 0.01 m and turn left toward `h90`. | Once the left turn has swept at least 45°, two consecutive valid line readings return control to the tape. If the pivot finishes first, search straight for up to 0.125 m. |
+| Cup detour and CP#3 | At an all-black bar, advance another 0.030 m, settle, and pivot back to `h0`. Push at 3 rad/s until the measured travel reaches 0.325 m. | Save the actual push distance in `cup_distance`. Reverse that measured distance minus 0.025 m. Pivot to `h90`, advance 0.0875 m, then turn to `h180` for the loop approach. |
+| Loop, CP#4A–CP#4D | Follow the approach for 0.45 m, then reduce the following speed. The loop exit is referenced to `h180`. | Arm the exit once the heading differs from `h180` by at least 45°. Accept a return within 4° or a crossing between two readings. The crossing test excludes the ±π angle wrap. |
+| Slalom, CP#5–CP#6 | Align to `h180`, leave the loop with an 8° left bias, and look for the slalom line after 0.05 m. At 0.125 m without a line, pivot left for another search. | A valid stripe can take over during the pivot, its settling pauses, or the straight search. Once following, arm the finish after a 45° departure from `h0` and start the final turn when the heading returns within 8°. |
+| Reverse finish, CP#7–CP#8 | Pivot 45° right of the original heading and reverse with heading correction. | At `distance() <= -FINISH_REVERSE_M` (−0.41 m), stop the wheels, clear `line_go`, set `man_done`, and enter `S23_DONE`. |
 
 ## Hardware and Sensors
 
-Describe the robot's hardware here.
+| Component | How the firmware uses it |
+| --- | --- |
+| Differential drive and motor drivers | Independent PWM and direction commands let Romi travel straight, trace an arc or pivot in place. Timer 1 supplies 20 kHz PWM on PA8 (right) and PA9 (left). |
+| Quadrature encoders | Timer 3 reads the right encoder on PB4/PB5 and Timer 8 reads the left on PC6/PC7. The right count sign is inverted so forward travel has the same sign on both sides. Course odometry uses 1,440 counts/revolution and a 0.035 m wheel radius. |
+| Reflectance array | Twelve analog channels span the chassis. Each channel has its own black and white calibration. Normalizing each reading lets the controller use sensor position in millimeters to locate the tape and count dark channels at the cup marker. |
+| BNO055 IMU | At startup the Nucleo configures the IMU on I²C bus 2 at 400 kHz and restores its calibration profile when available. The race controller reads heading in radians and wraps angle differences so a turn across the angle boundary stays small. |
+| Bump switches | PH1 (left) and PH0 (right) use internal pull-ups. Contact pulls either input low. The bumper driver polls both pins, allowing the course controller to begin its reverse move on the first observed contact. |
+| Start and operator interface | The Nucleo blue button on PC13 supplies an untethered start input. USB serial provides a bench interface for calibration, wheel tests and maneuver commands. |
 
 ## Software Design
 
-Explain the tasks, state machines, and controllers here.
+**One task owns both wheel requests during the run.** At boot, two 50 ms motor tasks run at priority 2 and the serial user task runs at priority 0 with a configured period of 0 ms. The main loop polls the blue switch between scheduler calls. A fresh press with line calibration loaded captures the heading, clears `man_done`, sets `man_go` and `line_go`, and schedules `TaskRace.run()` at priority 1 with a 20 ms period. A held button at reset must be released and pressed again.
+
+![Task communication showing the race controller, wheel controllers, serial interface and start switch](assets/diagrams/task-communication.svg)
+
+During `S0_LANE`, the race task advances the lane generator it inherited from `TaskLine`. The lane controller consumes the maneuver request and sets `new_line` when it reacquires the target. On that same update, the race task switches to `S1_GARAGE_APPROACH`. The race and line routines share one object, so this handoff needs no second scheduled task and no inter-task completion flag. [Editable task diagram](assets/diagrams/task-communication.drawio)
+
+**From a stripe to a steering command.** A white and a black reference scale each sensor reading to 0–1. The controller requires a peak of at least 0.45 and a peak-to-background difference of at least 0.25. It subtracts a floor just above the background, then weights each sensor's position by the remaining signal. That gives a lateral position in millimeters. The steering error is the centroid minus 1.25 mm. The controller filters small changes and immediately accepts a change of sign when the stripe crosses the center.
+
+```python
+base = self.line_command_base
+limit = min(self.line_max_correction, base + self.line_reverse_limit)
+correction = max(-limit, min(limit, self.line_kp.value * self.line_filtered))
+self.set_wheel_speeds(base - correction, base + correction)
+```
+
+On a tight slalom bend, a larger lateral error reduces forward speed. If the stripe disappears, the controller briefly steers toward its last reliable side for up to 400 ms, then creeps straight. The cup bar has its own test: every active channel must reach 0.80. An ordinary narrow stripe needs contrast, whereas a wide black bar can cover every channel at once.
+
+**From wheel speed to motor effort.** Each motor task updates its encoder and converts the measured count change per microsecond to rad/s using 1,440 counts per revolution. The PI controller compares measured speed with the wheel's live setpoint, limits the requested voltage to ±7.2 V, and converts it to PWM duty. It accumulates speed error using elapsed time and holds the integral when further integration would push the voltage farther into saturation. Startup settings are `kp = 0.3`, `ki = 0.8`, `line_kp = 0.5`, and `base_speed = 5.0` rad/s. Bench samples contain time, setpoint, measured encoder speed and voltage.
+
+**From a maneuver to its successor.** Each ordinary course-state change records both encoder positions and a timestamp. Distance uses the mean wheel travel since that baseline. Several pivots stop, wait 300 ms, and recheck the heading before releasing the next motion. That final check matters when the wheels reach the target angle while the chassis is still moving. The controller allows three corrective turns. After the lane phase, an active state that exceeds 40 seconds enters `S24_ERROR`.
+
+| Course FSM sheet | What to look for |
+| --- | --- |
+| [Lane change and garage entry](assets/diagrams/race-garage.svg) | Distance and heading jointly arm the garage entrance. A settled heading can skip the alignment turn. |
+| [Wall contact and garage exit](assets/diagrams/race-exit.svg) | Bumper contact starts reverse travel. Seeing tape during the exit pivot can skip the straight search. |
+| [Cup detour and loop approach](assets/diagrams/race-cup.svg) | The all-black bar locates the detour. Measured push travel sets the return distance. |
+| [Loop exit and slalom acquisition](assets/diagrams/race-loop.svg) | Heading arms the exit, and several line-detection paths converge at the slalom. |
+| [Slalom and reverse finish](assets/diagrams/race-finish.svg) | The finish check requires a departure and return to the initial heading. |
+| [Checked pivots and error exits](assets/diagrams/race-pivot.svg) | Shared settle states retry a pivot or stop the course. |
+
+![Slalom and reverse-finish course states](assets/diagrams/race-finish.svg)
+
+[Editable full-course FSM](assets/diagrams/racetrack-fsm.drawio)
 
 ## Demonstration Videos
 
-Add links and describe the runs here.
+Recordings for the official run and repeat trials are pending.
+<!-- Replace the sentence above with the official video link and additional trial links. Give each a label and one timestamp showing a maneuver. -->
 
 ## Results and Limitations
 
-Explain what Romi accomplished and what challenges remained.
+A host-side test held the start button through reset, released it, then supplied a fresh press. The course task started once. With synthetic line readings, wheel counts, headings, and bumper contact, the packaged coordinator reached S23_DONE through the lane, garage, cup, loop and slalom states and cleared both motor enables. This checks the software handoffs. Physical tracking accuracy and checkpoint times require recorded runs.
+
+The encoders establish how far the wheels turned during the push. Confirming that the cup landed inside the target requires an outside view. The same distinction applies at the loop: the controller detects a return to its exit heading, while the video shows whether the chassis crossed each required checkpoint. The farthest checkpoint reached, elapsed times and penalties are awaiting recorded trial evidence.
+<!-- Add the farthest official checkpoint, progress repeated in at least two trials, and individual times or penalties from the recordings. -->
 
 ## Code Setup and Running
 
-Describe the main files, required hardware and dependencies,
-calibration, and how to start the robot.
+1. Use the firmware folder in this package. It contains the selected revisions under the names MicroPython imports. The entry point is [main.py](firmware/main.py). The course sequence lives in [taskrace.py](firmware/taskrace.py), the inherited line and lane routines in [taskline.py](firmware/taskline.py), and encoder-feedback PI in [taskmotor.py](firmware/taskmotor.py).
+2. On the STM32 Nucleo, use MicroPython with `pyb` and the course `cotask` scheduler (including any dependencies from your lab installation). Copy the **contents** of the firmware folder to the board alongside that scheduler. The two calibration JSON files belong beside the Python modules.
+3. Reset the board and check the serial messages. Startup disables the motors, checks the BNO055 chip ID, and restores or calibrates its profile. If line calibration is missing, press **B** and follow the black and white prompts for all twelve channels.
+4. Position Romi at CP#0 facing the starting line. With the board powered and the button released, press the blue button once at the start signal. This build launches the race from the blue button; the serial F/M commands alone do not schedule it. Reset for another course run.
+
+The included bench interface prints the same four fields recorded by the demo motor task.

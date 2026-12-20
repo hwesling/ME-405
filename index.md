@@ -1,6 +1,6 @@
 ---
 layout: default
-title: ME 405 Romi Term Project
+title: ME 4305 Romi Project
 ---
 
 {% include_relative README.md %}
