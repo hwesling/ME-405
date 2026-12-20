@@ -1,9 +1,4 @@
-"""Course coordinator.
-TaskLine handles the initial lane change. The garage, black bar and cup push
-(S1-S12) use the logic from course_actions / course_sequence. From the CP3 turn
-onward (S13+) the original TaskRace IMU-heading logic is unchanged.
-The IMU heading decreases for a physical right turn.
-"""
+""" TaskRace """
 import math
 import time
 from taskline import TaskLine
