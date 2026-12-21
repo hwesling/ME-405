@@ -91,7 +91,9 @@ https://www.youtube.com/watch?v=e7ZbPnXCSis
 ## Results and Limitations
 
 As shown in the trials recorded in the demonstration videos, Romi was capable of completing the entire track autonomously once the initial start signal was given. However, its ability to complete the course was unreliable, failing to reach CP#5 and CP#8 in some trials. The reason for the failures at these two checkpoints was likely due to the heading condition that was required to be met to advance to the next state in the taskrace state transition logic. If an unexpected disturbance or equivalent event occurred that caused Romi to fall short of the required IMU heading threshold, it would not move to the next state unless pushed with an external force, thus failing that course trial.
+
 The unreliability of the IR line sensor is what originally created the need to use the IMU heading as the state transition threshold. The line sensor's ability to accurately sense black and white pixels was heavily dependent on how it was calibrated before each run, because the saturation of the printed game track changed throughout the course of the day, we decided to use the IMU heading as a more reliable means of changing states.
+
 The IMU heading method also had its own limitations. The IMU measurements had a tendency to overshoot in areas around the parking garage, namely the turn towards the wall, the turn towards the exit, and the turn towards the cup. These overturns caused Romi to fail the course repeatedly in test runs. The solution to this was to undershoot Romi's required heading angle by around 5-10 degrees, which was found through empirical data. The cause for this under/overshoot issue was found to most likely be the state of charge of Romi's batteries as well as the period of the line and motor tasks. 
 
 ## Code Setup and Running
