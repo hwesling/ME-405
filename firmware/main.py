@@ -1,28 +1,25 @@
 """MECHA 15 - ROMI: motor, user, line, IMU, and bump tasks."""
-import cotask
 import gc
 gc.collect()
 from taskrace import TaskRace
 gc.collect()
-from taskuser import TaskUser
-gc.collect()
+import cotask
 from array import array
+from time import sleep_ms
 from pyb import Pin, Timer, USB_VCP, ADC, I2C, Switch
-gc.collect()
 from motor import MotorDriver
 from encoder import Encoder
 from taskmotor import TaskMotor, ClosedLoop
+from taskuser import TaskUser
 gc.collect()
 from imu_driver import BNO055
 from imu_calibration import load_calibration as load_imu_calibration
 from imu_calibration import calibrate_imu
 from bumpsensor import Bump
-gc.collect()
 
 class Cell:
     def __init__(self, value=None):
         self.value = value
-
 
 ser = USB_VCP()
 n_samples = 101
@@ -49,15 +46,15 @@ blue_button = Switch()
 V_bat = 7.2
 motor_period_ms = 50
 user_period_ms = 0
-line_period_ms = 20
+line_period_ms = 30
 left_controller = ClosedLoop(-V_bat, V_bat)
 right_controller = ClosedLoop(-V_bat, V_bat)
 left_omega_sp = Cell(0.0)
 right_omega_sp = Cell(0.0)
 base_speed = Cell(5.0)
 kp = Cell(0.3)
-ki = Cell(0.8)
-line_kp = Cell(0.5)
+ki = Cell(0.5)
+line_kp = Cell(0.35)  # Trial reduced line steering gain.
 line_go = Cell(False)
 l_go = Cell(False)
 r_go = Cell(False)
@@ -65,6 +62,8 @@ l_done = Cell(False)
 r_done = Cell(False)
 man_go = Cell(False)
 man_done = Cell(False)
+left_ticks = Cell(0)
+right_tiks = Cell(0)
 l_data = array('f', [0] * (n_samples * 4))
 r_data = array('f', [0] * (n_samples * 4))
 calibration = Cell(None)
@@ -104,65 +103,54 @@ def startup_imu(i2c, imu):
             BNO055.AXIS_MAP_CONFIG, BNO055.AXIS_MAP_SIGN
         )
 
+def check_serial_stop():
+    """Poll once; E stops through the main loop's finally block."""
+    if ser.any():
+        char = ser.read(1)
+        if char in (b"e", b"E"):
+            print("E pressed: stopping motors")
+            raise KeyboardInterrupt
+
 if __name__ == "__main__":
     left_mot.disable()
     right_mot.disable()
     i2c = I2C(2, I2C.CONTROLLER, baudrate=400_000)
     imu = BNO055(i2c)
     startup_imu(i2c, imu)
-    race_task = TaskRace(
+    line_task = TaskRace(
         user_task.read_sensor_values, calibration, SENSOR_POSITIONS_MM,
         left_omega_sp, right_omega_sp, base_speed, line_kp,
         line_go, l_go, r_go, imu, man_go, man_done,
-        left_enc, right_enc, bump_pressed=bump_sensor.pressed
+        left_enc, right_enc, bump_sensor.pressed, motor_kp=kp
     )
-
     cotask.task_list.append(cotask.Task(
-        left_mot_task.run(), name="left motor task", priority=2,
+        left_mot_task.run(), name="left motor task", priority=3,
         profile=True, period=motor_period_ms
     ))
     cotask.task_list.append(cotask.Task(
-        right_mot_task.run(), name="right motor task", priority=2,
+        right_mot_task.run(), name="right motor task", priority=3,
         profile=True, period=motor_period_ms
     ))
     cotask.task_list.append(cotask.Task(
-        user_task.run(), name="user task", priority=0,
-        profile=True, period=user_period_ms
+        line_task.run(), name="line task", priority=1,
+        profile=True, period=line_period_ms
     ))
     try:
-        print("Romi is ready.")
-        print("Use B in the console to calibrate if needed.")
-        print("Press the blue button to start the course.")
-        # Only one button-started course run per reset.
-        course_started = False
-        # Require a new press if the button is already held.
-        button_was_pressed = bool(blue_button())
+        print("Ready. Press the blue button to start the course.")
+        while blue_button():
+            check_serial_stop()
+            sleep_ms(20)
+        while not blue_button():
+            check_serial_stop()
+            sleep_ms(20)
+        line_task.capture_start_heading()
+        man_done.value = False
+        man_go.value = True
+        line_go.value = True
+        print("Blue button pressed. Starting course.")
         while True:
-            # Keep the user task and other scheduled tasks running
-            # while waiting for the button.
+            check_serial_stop()
             cotask.task_list.pri_sched()
-            button_pressed = bool(blue_button())
-            # Start only on a new button press.
-            if (
-                button_pressed
-                and not button_was_pressed
-                and not course_started
-            ):
-                if calibration.value is None:
-                    print("No line calibration. Use B before starting.")
-                else:
-                    # Save the heading at the start of the run.
-                    race_task.capture_start_heading()
-                    man_done.value = False
-                    man_go.value = True
-                    line_go.value = True
-                    cotask.task_list.append(cotask.Task(
-                        race_task.run(), name="race task", priority=1,
-                        profile=True, period=line_period_ms
-                    ))
-                    course_started = True
-                    print("Blue button pressed. Starting course.")
-            button_was_pressed = button_pressed
     except KeyboardInterrupt:
         pass
     finally:
@@ -172,3 +160,4 @@ if __name__ == "__main__":
         r_go.value = False
         left_mot.disable()
         right_mot.disable()
+        print(cotask.task_list.profile())

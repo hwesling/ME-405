@@ -28,7 +28,7 @@ gain_menu = (
     "+-----+------------------------------------------------------------------------+",
     "| c/C | Line Following gain (k line) [(rad/s)/mm]                              |",
     "| p/P | Enter proportional gain Kp [V/(rad/s)]                                 |",
-    "| i/I | Enter integral gain Ki            [V/rad]                              |",
+    "| i/I | Enter discrete integral gain Ki_s [V/rad]                              |",
     "| h/H | Print help menu                                                        |",
     "| e/E | Exit program                                                           |",    
     "+-----+------------------------------------------------------------------------+",
@@ -401,7 +401,7 @@ class TaskUser:
 
             elif state == 5:
 
-                rows = len(self.active_data) // 4
+                rows = len(self.active_data) // 5
 
                 if not self.header:
 
@@ -431,7 +431,7 @@ class TaskUser:
                         f"|Ki| <= {KI_LIMIT} V/rad"
                     )
 
-                    print("time [s], setpoint [rad/s], encoder_velocity [rad/s], applied_voltage [V]")
+                    print("time [s], setpoint [rad/s], encoder_velocity [rad/s], observer_velocity [rad/s], applied_voltage [V]")
 
 
                     self.header = True
@@ -439,10 +439,10 @@ class TaskUser:
 
                 for _ in range(ROWS_PER_PASS):
                     if self.row < rows:
-                        i = self.row*4
+                        i = self.row*5
                         d = self.active_data
 
-                        print("{},          {},          {},          {}".format(d[i], d[i + 1], d[i + 2], d[i + 3]))
+                        print("{},          {},          {},          {},           {}".format(d[i], d[i + 1], d[i + 2], d[i + 3], d[i + 4]))
                         self.row +=1
 
                     if self.row >= rows:

@@ -1,6 +1,8 @@
-"""Draft course coordinator. See COURSE_SETUP.txt before enabling motion.
-The attached TaskLine handles the initial lane change; this task then owns
-wheel requests. The IMU heading decreases for a physical right turn.
+"""Course coordinator.
+TaskLine handles the initial lane change. The garage, black bar and cup push
+(S1-S12) use the logic from course_actions / course_sequence. From the CP3 turn
+onward (S13+) the original TaskRace IMU-heading logic is unchanged.
+The IMU heading decreases for a physical right turn.
 """
 import math
 import time
@@ -11,54 +13,68 @@ GRID = 0.025
 WHEEL_RADIUS = 0.035
 COUNTS_PER_REV = 1440
 RIGHT_SIGN = -1                # IMU heading decreases for a right turn.
-TURN_SPEED = 1.8                # Slightly faster (was 1.5).
+TURN_SPEED = 1.8
 DRIVE_SPEED = 2.0
 HEADING_GAIN = 2.0
 HEADING_LIMIT = 0.8
 TURN_TOL = math.radians(4)
-GARAGE_TURN_TOL = math.radians(1)  # Trial tighter settled garage heading.
-GARAGE_PIVOT_SPEED = 2.4        # Slightly faster (was 2.0).
-PIVOT_MIN_SPEED = 1.8           # Taper floor (was hard-coded 1.5).
-BAR_ADVANCE_SPEED = 1.5         # Trial; previous 2 rad/s advance stalled/reported late.
-PIVOT_LEAD_TICKS = 20            # About 3 mm wheel travel; taper leading wheel.
+GARAGE_TURN_TOL = math.radians(1)  # Tight settled heading for checked pivots.
+GARAGE_PIVOT_SPEED = 2.4
+PIVOT_MIN_SPEED = 1.8
+PIVOT_LEAD_TICKS = 20
 STATE_TIMEOUT_MS = 40000
+GARAGE_SETTLE_MS = 300          # Pause used by checked pivots (S31/S32).
 
-GARAGE_ARM_M = 0.16            # Preliminary: one Romi length after reacquisition.
-GARAGE_ALIGN_MIN_DEG = 60      # Trial value; verify this is past earlier bends.
-GARAGE_ALIGN_MAX_DEG = 120
-GARAGE_CENTER_M = 0.18          # 18 cm: add 2 squares before wall pivot.
-GARAGE_BACK_M = 0.01            # Trial: 1 cm reverse, matching earlier course file.
-GARAGE_DRIVE_SPEED = 3.0        # rad/s, trial garage forward wheel speed.
-GARAGE_REVERSE_SPEED = 1.5      # rad/s, trial reverse wheel speed.
-GARAGE_SETTLE_MS = 300          # Nonblocking pause before straight/turn motion.
-GARAGE_EXIT_SPEED = 3.0         # Line-follow speed from garage exit to black bar (was base speed).
-GARAGE_SEARCH_M = 5 * GRID     # Garage exit search: 5 squares = 0.125 m (was 3).
-GARAGE_EXIT_PIVOT_SPEED = 1.5  # Slow left pivot while sweeping for the exit line.
-GARAGE_SEARCH_SPEED = 1.5      # Straight search speed if the pivot ends without the line.
-GARAGE_EXIT_LINE_MIN_DEG = 45  # Trial: arm line detection partway through turn.
-GARAGE_EXIT_LINE_SAMPLES = 2
-BAR_EXTRA_M = 0.030            # 3 cm: add 1 square after garage black bar.
-CUP_FORWARD_M = 13 * GRID      # 13 squares = 0.325 m.
-CUP_REVERSE_OFFSET_M = -GRID  # Previous +2 squares minus 3: push minus 2.5 cm.
-CUP_HEADING_GAIN = 4.0         # Trial stronger hold during cup push/return.
-CUP_HEADING_LIMIT = 1.2
-CUP_SPEED = 3.0                 # rad/s for cup push and reverse.
-AFTER_CUP_M = 3.5 * GRID  # 8.75 cm: subtract 5 squares from previous 21.25 cm.
-TO_LOOP_M = 18 * GRID          # From end of CP3 turn to loop entry.
-LOOP_APPROACH_SPEED = 3.0      # rad/s base speed while following toward loop.
-LOOP_EXIT_ARM_DEG = 45         # Must leave exit heading before accepting its return.
+# --- Garage / bar / cup push (course_actions / course_sequence logic) ---
+GARAGE_APPROACH_DEG = 60        # Right turn from start heading that ends line following.
+GARAGE_TARGET_DEG = 89          # Garage alignment target, right of start heading.
+GARAGE_ALIGN_TOL_DEG = 2.0      # Alignment tolerance (needs 3 consecutive samples).
+GARAGE_ALIGN_SPEED = 1.0        # Pivot speed while aligning to the garage heading.
+GARAGE_ALIGN_SAMPLES = 3
+GARAGE_CENTER_M = 0.10          # Drive into the garage before the wall pivot.
+GARAGE_WALL_TURN_DEG = 80       # Right turn from garage heading to face the wall.
+GARAGE_EXIT_TURN_DEG = 90       # Left turn from wall heading to face the exit.
+GARAGE_ADVANCE_SPEED = 5.0      # Garage advance speed (course_speed).
+GARAGE_WALL_SPEED = 4.0         # Wall approach speed.
+GARAGE_REVERSE_SPEED = 2.0
+GARAGE_BACK_M = 0.01            # Reverse after bumping the wall.
+GARAGE_SEARCH_M = 0.20          # Safety limit for the straight exit-line search.
+GARAGE_SEARCH_SPEED = 2.0
+PIVOT_TOL_DEG = 2             # turn_to_heading tolerance.
+PIVOT_SETTLE_SAMPLES = 4
+PIVOT_SPEED_FAST = 0.9
+PIVOT_SPEED_SLOW = 0.35
+PIVOT_SLOW_WINDOW_DEG = 15
+CUP_FOLLOW_SPEED = 2.0          # Line-follow speed from garage exit to black bar.
+BAR_ARM_M = 0.10                # Ignore black-bar detections before this distance.
+BAR_DARK_COUNT = 6              # Sensors above 0.5 that count as the black bar.
+BAR_SAMPLES = 2
+BAR_EXTRA_M = 0.05             # Advance after the black bar.
+BAR_ADVANCE_SPEED = 2.0
+CUP_TURN_DEG = -85              # Right-turn degrees from bar heading to cup (negative = left).
+CUP_FORWARD_M = 0.32            # Push distance (m).
+CUP_REVERSE_M = 0.33            # Reverse distance after the push.
+CUP_HEADING_GAIN = 2.0
+CUP_HEADING_LIMIT = 1.0
+CUP_SPEED = 5.0                 # rad/s for cup push and reverse.
+
+# --- Original TaskRace constants (after the cup push) ---
+AFTER_CUP_M = 3.5 * GRID
+TO_LOOP_M = 18 * GRID           # From end of CP3 turn to loop entry.
+LOOP_APPROACH_SPEED = 3.0
+LOOP_EXIT_ARM_DEG = 45
 LOOP_EXIT_M = 5 * GRID
-LOOP_SPEED_DROP = 1.0          # In-loop follow speed = base speed minus this.
-LOOP_EXIT_MIN_M = 2 * GRID     # Start looking for the new line this early.
-LOOP_EXIT_BIAS_DEG = 8         # Aim this far left of exit heading (robot drifts right).
-SLALOM_ENTRY_SPEED = 3.0       # Follow speed just after acquiring the slalom line.
-SLALOM_ENTRY_M = 3 * GRID      # Distance on the slalom line before full base speed.
-SLALOM_SEARCH_M = 5 * GRID     # Maximum slalom line search distance.
-SLALOM_ARM_DEG = 45            # Must be this far from start heading before the end check counts.
-SLALOM_END_TOL = math.radians(8)  # Slalom ends when heading is back within this of start.
-# Drawing coordinates CP7 (400,500), CP0 (100,800), in mm.
-# Robot centre / sensor offsets and CP7 stopping point still need measurement.
-FINISH_REVERSE_M = 0.41       # From completion of the final 45-degree turn.
+LOOP_SPEED_DROP = 1.0
+LOOP_EXIT_MIN_M = 2 * GRID
+LOOP_EXIT_BIAS_DEG = 8
+SLALOM_ENTRY_SPEED = 3.0
+SLALOM_MOTOR_KP = 0.7           # Motor speed-loop Kp while following the slalom.
+FINISH_MOTOR_KP = 0.5           # Motor Kp from the final turn / reverse onward.
+SLALOM_ENTRY_M = 3 * GRID
+SLALOM_SEARCH_M = 5 * GRID
+SLALOM_ARM_DEG = 45
+SLALOM_END_TOL = math.radians(8)
+FINISH_REVERSE_M = 0.41
 
 S0_LANE = 0
 S1_GARAGE_APPROACH = 1
@@ -86,11 +102,6 @@ S22_REVERSE_FINISH = 22
 S23_DONE = 23
 S24_ERROR = 24
 S25_GARAGE_ALIGN = 25
-S26_GARAGE_ALIGN_SETTLE = 26
-S27_GARAGE_REVERSE_SETTLE = 27
-S28_GARAGE_FORWARD_SETTLE = 28
-S29_WALL_HEADING_SETTLE = 29
-S30_CUP_TURN_SETTLE = 30
 S31_PIVOT_PRE_SETTLE = 31
 S32_PIVOT_POST_SETTLE = 32
 S33_FACE_SLALOM_SEARCH = 33
@@ -104,12 +115,14 @@ def wrap(a):
 class TaskRace(TaskLine):
     def __init__(self, read_values, calibration, positions, left_sp, right_sp,
                  base_speed, line_kp, line_go, l_go, r_go, imu, man_go,
-                 man_done, left_enc, right_enc, bump_pressed):
+                 man_done, left_enc, right_enc, bump_pressed, motor_kp=None):
         super().__init__(read_values, calibration, positions, left_sp, right_sp,
                          base_speed, line_kp, line_go, l_go, r_go, imu,
                          man_go, man_done, left_enc, right_enc)
         self.left_enc, self.right_enc = left_enc, right_enc
         self.bump_pressed = bump_pressed
+        self.motor_kp = motor_kp      # Cell shared with the motor tasks
+        self.motor_kp_default = None if motor_kp is None else motor_kp.value
         self.course_state = S0_LANE
         self.start_heading = None
         self.origin = (0, 0)
@@ -123,15 +136,28 @@ class TaskRace(TaskLine):
         self.cup_distance = 0
         self.lane = super().run()
         self.last_approach_report = None
-        self.last_wall_pivot_report = None
-        self.wall_alignment_retries = 0
-        self.entry_alignment_retries = 0
-        self.last_bar_report = None
+        self.last_report = None
+        self.target_heading_report = 0.0
         self.last_loop_approach_report = None
-        self.garage_exit_turn_heading = None
-        self.garage_exit_line_samples = 0
         self.last_slalom_report = None
         self.slalom_armed = False
+        # Garage / cup state (course_actions logic)
+        self.turn_settle_count = 0
+        self.align_samples = 0
+        self.bar_samples = 0
+        self.garage_target_heading = 0.0
+        self.garage_aligned_heading = 0.0
+        self.target_wall_heading = 0.0
+        self.wall_heading = 0.0
+        self.exit_heading = 0.0
+        self.line_heading = 0.0
+        self.cup_heading = 0.0
+        # Checked pivot state (original)
+        self.checked_turn_state = None
+        self.checked_heading = 0.0
+        self.checked_direction = 1
+        self.checked_next_state = None
+        self.checked_retries = 0
 
     def capture_start_heading(self):
         self.start_heading = self.imu.heading_rad()
@@ -144,9 +170,22 @@ class TaskRace(TaskLine):
             self.reset_line_tracking()
         if state == S20_SLALOM:
             self.slalom_armed = False
+            self.set_motor_kp(SLALOM_MOTOR_KP)
+        elif state == S21_FACE_FINISH:
+            self.set_motor_kp(FINISH_MOTOR_KP)
+        elif state == S23_DONE:
+            self.set_motor_kp(self.motor_kp_default)
+        self.turn_settle_count = 0
+        self.align_samples = 0
+        self.bar_samples = 0
         self.state_time = time.ticks_ms()
         self.origin = (self.left_enc.get_position(), self.right_enc.get_position())
         print('Course state:', state)
+
+    def set_motor_kp(self, value):
+        if self.motor_kp is not None and value is not None:
+            self.motor_kp.value = value
+            print('Motor Kp:', value)
 
     def distance(self):
         dl = self.left_enc.get_position() - self.origin[0]
@@ -164,6 +203,7 @@ class TaskRace(TaskLine):
         self.stop()
         self.line_go.value = False
         self.man_go.value = False
+        self.set_motor_kp(self.motor_kp_default)
         self.course_state = S24_ERROR
 
     def hold(self, speed, heading, gain=HEADING_GAIN, limit=HEADING_LIMIT):
@@ -173,19 +213,48 @@ class TaskRace(TaskLine):
         correction = max(-limit, min(limit, gain * error))
         self.set_wheel_speeds(speed + correction, speed - correction)
 
+    def turn_to_heading(self, target):
+        """Pivot to an IMU heading (course_turn_to_heading). Returns True once
+        the heading has stayed within tolerance for PIVOT_SETTLE_SAMPLES."""
+        error_deg = self.degrees_right_to(target)
+        if abs(error_deg) <= PIVOT_TOL_DEG:
+            self.set_wheel_speeds(0, 0)
+            self.turn_settle_count += 1
+            if self.turn_settle_count >= PIVOT_SETTLE_SAMPLES:
+                print('Heading turn complete: error deg =', round(error_deg, 1))
+                return True
+            return False
+        self.turn_settle_count = 0
+        speed = PIVOT_SPEED_FAST
+        if abs(error_deg) <= PIVOT_SLOW_WINDOW_DEG:
+            speed = PIVOT_SPEED_SLOW
+        direction = 1 if error_deg > 0 else -1
+        self.set_wheel_speeds(direction * speed, -direction * speed)
+        return False
+
+    def report(self, label, interval_ms=300):
+        """Rate-limited console line: distance, heading error, commands, measured wheel speed."""
+        now = time.ticks_ms()
+        if (self.last_report is None or
+                time.ticks_diff(now, self.last_report) >= interval_ms):
+            factor = 2 * math.pi * 1000000 / COUNTS_PER_REV
+            print(label, 'm=', round(self.distance(), 3),
+                  'hdg err deg=', round(self.degrees_right_to(self.target_heading_report), 1),
+                  'cmd L/R=', round(self.left_sp.value, 1), round(self.right_sp.value, 1),
+                  'meas L/R=', round(self.left_enc.get_velocity() * factor, 1),
+                  round(self.right_enc.get_velocity() * factor, 1))
+            self.last_report = now
+
     def begin_turn(self, state, heading, direction):
-        if state == S6_FACE_EXIT:
-            self.garage_exit_turn_heading = self.imu.heading_rad()
-            self.garage_exit_line_samples = 0
         self.target_heading = heading
         self.turn_dir = direction
         self.start_error = direction * RIGHT_SIGN * wrap(heading - self.imu.heading_rad())
         self.change(state)
 
     def turn(self):
+        """Original pivot used by S13/S15/S21/S33/S34 (IMU heading)."""
         error = self.turn_dir * RIGHT_SIGN * wrap(self.target_heading - self.imu.heading_rad())
-        garage = self.course_state in (S25_GARAGE_ALIGN, S3_FACE_WALL, S6_FACE_EXIT,
-                                       S10_FACE_CUP, S13_FACE_CP3, S15_FACE_LOOP,
+        garage = self.course_state in (S13_FACE_CP3, S15_FACE_LOOP,
                                        S33_FACE_SLALOM_SEARCH, S34_ALIGN_LOOP_EXIT)
         tolerance = GARAGE_TURN_TOL if garage else TURN_TOL
         if garage:
@@ -207,8 +276,6 @@ class TaskRace(TaskLine):
             # Taper near target; balance actual opposed encoder travel so a
             # delayed reverse wheel cannot leave the other wheel driving an arc.
             speed = min(GARAGE_PIVOT_SPEED, max(PIVOT_MIN_SPEED, error * 5))
-            if self.course_state == S6_FACE_EXIT:
-                speed = min(speed, GARAGE_EXIT_PIVOT_SPEED)
             left_travel = direction * (self.left_enc.get_position() - self.origin[0])
             right_travel = -direction * (self.right_enc.get_position() - self.origin[1])
             lead = left_travel - right_travel
@@ -260,17 +327,14 @@ class TaskRace(TaskLine):
                             1 if error > 0 else -1)
 
     def weights_now(self):
-        readings = self.read_values()
-        cal = self.calibration.value
-        if not self.calibration_valid(cal, readings):
+        w = self.get_weights()
+        if w is None:
             self.fail('Invalid line calibration')
-            return None
-        return self.sensor_weights(readings, cal)
+        return w
 
     def follow(self, weights, speed=None):
-        if speed is None and self.course_state in (
-                S6_FACE_EXIT, S7_FIND_EXIT, S8_EXIT_TO_BAR):
-            speed = GARAGE_EXIT_SPEED
+        if speed is None and self.course_state in (S7_FIND_EXIT, S8_EXIT_TO_BAR):
+            speed = CUP_FOLLOW_SPEED
         if speed is None and self.course_state == S20_SLALOM:
             speed = SLALOM_ENTRY_SPEED
         return self.track_line(
@@ -278,6 +342,7 @@ class TaskRace(TaskLine):
             speed,
             slow=(self.course_state == S20_SLALOM)
         )
+
     def search(self, weights, limit, next_state, speed=DRIVE_SPEED):
         if not self.need(limit, 'line search distance'):
             return
@@ -320,180 +385,140 @@ class TaskRace(TaskLine):
                 h90 = wrap(h0 + RIGHT_SIGN * math.pi / 2)
                 h180 = wrap(h0 + RIGHT_SIGN * math.pi)
 
+                # ---------- Garage, bar and cup push (course_sequence) ----------
                 if s == S1_GARAGE_APPROACH:
-                    if self.need(GARAGE_ARM_M, 'GARAGE_ARM_M'):
-                        w = self.weights_now()
-                        if w is not None and self.follow(w):
-                            # Distance gating prevents the earlier S-bend from
-                            # being mistaken for the turn after CP2.
-                            heading = self.imu.heading_rad()
-                            travel = self.distance()
-                            now = time.ticks_ms()
-                            if (self.last_approach_report is None or
+                    # Follow the line until Romi has turned GARAGE_APPROACH_DEG
+                    # right of the start heading.
+                    w = self.weights_now()
+                    if w is not None:
+                        right_deg = math.degrees(
+                            RIGHT_SIGN * wrap(self.imu.heading_rad() - h0))
+                        now = time.ticks_ms()
+                        if (self.last_approach_report is None or
                                 time.ticks_diff(now, self.last_approach_report) >= 1000):
-                                right_degrees = math.degrees(
-                                    RIGHT_SIGN * wrap(heading - h0))
-                                centroid = self.centroid_calculation(w)
-                                # get_velocity() is updated by each motor task;
-                                # its units are encoder counts per microsecond.
-                                factor = 2 * math.pi * 1000000 / COUNTS_PER_REV
-                                left_measured = self.left_enc.get_velocity() * factor
-                                right_measured = self.right_enc.get_velocity() * factor
-                                print('Approach m=', round(travel, 2),
-                                      'right deg=', round(right_degrees, 1),
-                                      'line sum=', round(sum(w), 1),
-                                      'centroid mm=', None if centroid is None else round(centroid, 1),
-                                      'cmd L/R=', round(self.left_sp.value, 1), round(self.right_sp.value, 1),
-                                      'meas L/R=', round(left_measured, 1), round(right_measured, 1))
-                                self.last_approach_report = now
-                            right_change = RIGHT_SIGN * wrap(heading - h0)
-                            armed = travel >= GARAGE_ARM_M
-                            in_approach_window = (
-                                math.radians(GARAGE_ALIGN_MIN_DEG) <= right_change <=
-                                math.radians(GARAGE_ALIGN_MAX_DEG))
-                            if armed and in_approach_window:
-                                if abs(wrap(heading-h90)) < GARAGE_TURN_TOL:
-                                    self.set_wheel_speeds(0, 0)
-                                    self.change(S26_GARAGE_ALIGN_SETTLE)
-                                else:
-                                    # Begin alignment before relying on the
-                                    # line to reach exactly 90 degrees.
-                                    direction = 1 if right_change < math.pi/2 else -1
-                                    print('Garage approach reached; aligning to 90 right')
-                                    self.begin_turn(S25_GARAGE_ALIGN, h90, direction)
-                                    self.turn()
+                            print('Approach right deg=', round(right_deg, 1),
+                                  'line sum=', round(sum(w), 2),
+                                  'cmd L/R=', round(self.left_sp.value, 1),
+                                  round(self.right_sp.value, 1))
+                            self.last_approach_report = now
+                        if right_deg >= GARAGE_APPROACH_DEG:
+                            print('Garage approach heading:', round(right_deg, 1),
+                                  'degrees right')
+                            self.garage_target_heading = wrap(
+                                h0 + RIGHT_SIGN * math.radians(GARAGE_TARGET_DEG))
+                            self.set_wheel_speeds(0, 0)
+                            self.change(S25_GARAGE_ALIGN)
+                        else:
+                            self.follow(w)
                 elif s == S25_GARAGE_ALIGN:
-                    if self.turn(): self.change(S26_GARAGE_ALIGN_SETTLE)
-                elif s == S26_GARAGE_ALIGN_SETTLE:
-                    # Keep motor tasks enabled at zero; yield while settling.
-                    self.set_wheel_speeds(0, 0)
-                    if time.ticks_diff(time.ticks_ms(), self.state_time) >= GARAGE_SETTLE_MS:
-                        error = RIGHT_SIGN * wrap(h90 - self.imu.heading_rad())
-                        print('Entry settled heading error deg=', round(math.degrees(error), 1))
-                        if abs(error) <= GARAGE_TURN_TOL:
-                            self.change(S2_GARAGE_CENTER)
-                        elif self.entry_alignment_retries >= 3:
-                            self.fail('Entry heading did not settle after corrections')
-                        else:
-                            self.entry_alignment_retries += 1
-                            self.begin_turn(S25_GARAGE_ALIGN, h90, 1 if error > 0 else -1)
-                elif s == S2_GARAGE_CENTER:
-                    if self.distance() >= GARAGE_CENTER_M:
+                    error_deg = self.degrees_right_to(self.garage_target_heading)
+                    if abs(error_deg) <= GARAGE_ALIGN_TOL_DEG:
                         self.set_wheel_speeds(0, 0)
-                        self.change(S28_GARAGE_FORWARD_SETTLE)
+                        self.align_samples += 1
+                        if self.align_samples >= GARAGE_ALIGN_SAMPLES:
+                            self.garage_aligned_heading = self.imu.heading_rad()
+                            print('Garage aligned; heading error:',
+                                  round(error_deg, 1), 'degrees')
+                            self.change(S2_GARAGE_CENTER)
                     else:
-                        self.hold(GARAGE_DRIVE_SPEED, h90)
-                elif s == S28_GARAGE_FORWARD_SETTLE:
-                    # Clear forward motion before the in-place right pivot.
-                    self.set_wheel_speeds(0, 0)
-                    if time.ticks_diff(time.ticks_ms(), self.state_time) >= GARAGE_SETTLE_MS:
-                        self.wall_alignment_retries = 0
-                        self.begin_turn(S3_FACE_WALL, h180, 1)
-                elif s == S3_FACE_WALL:
-                    complete = self.turn()
-                    now = time.ticks_ms()
-                    if (self.last_wall_pivot_report is None or complete or
-                            time.ticks_diff(now, self.last_wall_pivot_report) >= 500):
-                        factor = 2 * math.pi * 1000000 / COUNTS_PER_REV
-                        left_measured = self.left_enc.get_velocity() * factor
-                        right_measured = self.right_enc.get_velocity() * factor
-                        remaining = RIGHT_SIGN * wrap(
-                            self.target_heading - self.imu.heading_rad())
-                        print('Wall pivot remaining right deg=', round(math.degrees(remaining), 1),
-                              'cmd L/R=', round(self.left_sp.value, 1), round(self.right_sp.value, 1),
-                              'meas L/R=', round(left_measured, 1), round(right_measured, 1))
-                        self.last_wall_pivot_report = now
-                    if complete:
-                        self.change(S29_WALL_HEADING_SETTLE)
-                elif s == S29_WALL_HEADING_SETTLE:
-                    self.set_wheel_speeds(0, 0)
-                    if time.ticks_diff(time.ticks_ms(), self.state_time) >= GARAGE_SETTLE_MS:
-                        right_error = RIGHT_SIGN * wrap(h180 - self.imu.heading_rad())
-                        print('Wall settled heading error deg=', round(math.degrees(right_error), 1))
-                        if abs(right_error) <= GARAGE_TURN_TOL:
-                            self.change(S4_TO_WALL)
-                        elif self.wall_alignment_retries >= 3:
-                            self.fail('Wall heading did not settle after corrections')
+                        self.align_samples = 0
+                        direction = 1 if error_deg > 0 else -1
+                        self.set_wheel_speeds(direction * GARAGE_ALIGN_SPEED,
+                                              -direction * GARAGE_ALIGN_SPEED)
+                elif s == S2_GARAGE_CENTER:
+                    if self.need(GARAGE_CENTER_M, 'GARAGE_CENTER_M'):
+                        if self.distance() >= GARAGE_CENTER_M:
+                            self.set_wheel_speeds(0, 0)
+                            self.target_wall_heading = wrap(
+                                self.garage_target_heading +
+                                RIGHT_SIGN * math.radians(GARAGE_WALL_TURN_DEG))
+                            self.change(S3_FACE_WALL)
                         else:
-                            self.wall_alignment_retries += 1
-                            direction = 1 if right_error > 0 else -1
-                            self.begin_turn(S3_FACE_WALL, h180, direction)
+                            self.hold(GARAGE_ADVANCE_SPEED, self.garage_aligned_heading, HEADING_GAIN, 1.0)
+                elif s == S3_FACE_WALL:
+                    if self.turn_to_heading(self.target_wall_heading):
+                        self.change(S4_TO_WALL)
                 elif s == S4_TO_WALL:
                     if self.bump_pressed():
+                        self.wall_heading = self.imu.heading_rad()
                         self.set_wheel_speeds(0, 0)
                         self.change(S5_BACK_FROM_WALL)
                     else:
-                        self.hold(GARAGE_DRIVE_SPEED, h180)
+                        self.hold(GARAGE_WALL_SPEED, self.target_wall_heading, HEADING_GAIN, 1.0)
                 elif s == S5_BACK_FROM_WALL:
                     if self.distance() <= -GARAGE_BACK_M:
                         self.set_wheel_speeds(0, 0)
-                        self.change(S27_GARAGE_REVERSE_SETTLE)
+                        # Left turn from the wall heading to face the exit.
+                        self.exit_heading = wrap(
+                            self.wall_heading -
+                            RIGHT_SIGN * math.radians(GARAGE_EXIT_TURN_DEG))
+                        self.change(S6_FACE_EXIT)
                     else:
-                        self.hold(-GARAGE_REVERSE_SPEED, h180)
-                elif s == S27_GARAGE_REVERSE_SETTLE:
-                    self.set_wheel_speeds(0, 0)
-                    if time.ticks_diff(time.ticks_ms(), self.state_time) >= GARAGE_SETTLE_MS:
-                        self.begin_turn(S6_FACE_EXIT, h90, -1)
+                        self.hold(-GARAGE_REVERSE_SPEED, self.wall_heading)
                 elif s == S6_FACE_EXIT:
-                    w = self.weights_now()
-                    if w is not None:
-                        # Ignore detections until partway through the left turn,
-                        # so the approach line is less likely to be mistaken
-                        # for the garage exit. No all-white requirement.
-                        delta = wrap(self.imu.heading_rad() - self.garage_exit_turn_heading)
-                        left_deg = math.degrees(-RIGHT_SIGN * delta)
-                        line_seen = (left_deg >= GARAGE_EXIT_LINE_MIN_DEG and
-                                     self.line_present(w))
-                        self.garage_exit_line_samples = (
-                            self.garage_exit_line_samples + 1 if line_seen else 0)
-                        if self.garage_exit_line_samples >= GARAGE_EXIT_LINE_SAMPLES:
-                            print('Garage exit line found during left turn')
-                            self.change(S8_EXIT_TO_BAR)
-                            self.follow(w)
-                        elif self.turn():
-                            self.target_heading = h90
-                            self.change(S7_FIND_EXIT)
+                    if self.turn_to_heading(self.exit_heading):
+                        self.change(S7_FIND_EXIT)
                 elif s == S7_FIND_EXIT:
                     w = self.weights_now()
-                    if w is not None: self.search(w, GARAGE_SEARCH_M, S8_EXIT_TO_BAR, GARAGE_SEARCH_SPEED)
+                    if w is not None:
+                        if sum(w) >= self.target_line_sum:
+                            self.settle_count = 30   # gentle steering right after acquiring
+                            self.change(S8_EXIT_TO_BAR)
+                            self.follow(w, CUP_FOLLOW_SPEED)
+                        elif self.distance() >= GARAGE_SEARCH_M:
+                            self.fail('Garage exit line not found within search distance')
+                        else:
+                            self.hold(GARAGE_SEARCH_SPEED, self.exit_heading)
                 elif s == S8_EXIT_TO_BAR:
                     w = self.weights_now()
                     if w is not None:
-                        if self.all_black(w):
-                            print('Cup bar detected; extra forward m=', BAR_EXTRA_M,
-                                  'weights=', w)
+                        total = sum(w)
+                        dark = sum(1 for x in w if x > 0.5)
+                        detected = dark >= BAR_DARK_COUNT
+                        armed = self.distance() >= BAR_ARM_M
+                        self.bar_samples = self.bar_samples + 1 if (armed and detected) else 0
+                        if self.bar_samples >= BAR_SAMPLES:
+                            self.line_heading = self.imu.heading_rad()
+                            self.cup_heading = wrap(
+                                self.line_heading +
+                                RIGHT_SIGN * math.radians(CUP_TURN_DEG))
+                            print('Cup bar detected; dark =', dark)
                             self.change(S9_BAR_EXTRA)
-                            self.hold(BAR_ADVANCE_SPEED, h90)
-                        else: self.follow(w)
+                            self.hold(BAR_ADVANCE_SPEED, self.line_heading)
+                        elif detected or dark >= 5 or total < self.lost_line_sum:
+                            # Crossing the bar: drive straight, do not steer.
+                            self.hold(CUP_FOLLOW_SPEED, self.exit_heading)
+                        else:
+                            self.follow(w)
                 elif s == S9_BAR_EXTRA:
                     if self.need(BAR_EXTRA_M, 'BAR_EXTRA_M'):
-                        self.hold(BAR_ADVANCE_SPEED, h90)
-                        now = time.ticks_ms()
-                        if (self.last_bar_report is None or
-                                time.ticks_diff(now, self.last_bar_report) >= 1000):
-                            print('Cup bar advance m=', round(self.distance(), 3),
-                                  'target=', BAR_EXTRA_M,
-                                  'cmd L/R=', self.left_sp.value, self.right_sp.value)
-                            self.last_bar_report = now
                         if self.distance() >= BAR_EXTRA_M:
                             self.set_wheel_speeds(0, 0)
-                            self.change(S30_CUP_TURN_SETTLE)
-                elif s == S30_CUP_TURN_SETTLE:
-                    self.set_wheel_speeds(0, 0)
-                    if time.ticks_diff(time.ticks_ms(), self.state_time) >= GARAGE_SETTLE_MS:
-                        self.checked_pivot(S10_FACE_CUP, h0, -1, S11_PUSH_CUP)
+                            self.change(S10_FACE_CUP)
+                        else:
+                            self.hold(BAR_ADVANCE_SPEED, self.line_heading)
                 elif s == S10_FACE_CUP:
-                    if self.turn(): self.change(S32_PIVOT_POST_SETTLE)
+                    if self.turn_to_heading(self.cup_heading):
+                        self.change(S11_PUSH_CUP)
                 elif s == S11_PUSH_CUP:
                     if self.need(CUP_FORWARD_M, 'CUP_FORWARD_M'):
-                        self.hold(CUP_SPEED, h0, CUP_HEADING_GAIN, CUP_HEADING_LIMIT)
+                        self.hold(CUP_SPEED, self.cup_heading,
+                                  CUP_HEADING_GAIN, CUP_HEADING_LIMIT)
+                        self.target_heading_report = self.cup_heading
+                        self.report('Cup push')
                         if self.distance() >= CUP_FORWARD_M:
                             self.cup_distance = self.distance()
                             self.change(S12_BACK_FROM_CUP)
                 elif s == S12_BACK_FROM_CUP:
-                    self.hold(-CUP_SPEED, h0, CUP_HEADING_GAIN, CUP_HEADING_LIMIT)
-                    if self.distance() <= -(self.cup_distance + CUP_REVERSE_OFFSET_M):
+                    self.hold(-CUP_SPEED, self.cup_heading,
+                              CUP_HEADING_GAIN, CUP_HEADING_LIMIT)
+                    self.target_heading_report = self.cup_heading
+                    self.report('Cup reverse')
+                    if self.distance() <= -CUP_REVERSE_M:
+                        # From here on: original TaskRace IMU-heading logic.
                         self.checked_pivot(S13_FACE_CP3, h90, 1, S14_TO_CP3)
+
+                # ---------- Original TaskRace after the cup push ----------
                 elif s == S13_FACE_CP3:
                     if self.turn(): self.change(S32_PIVOT_POST_SETTLE)
                 elif s == S14_TO_CP3:
