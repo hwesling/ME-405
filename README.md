@@ -43,7 +43,7 @@ Romi records its heading at the start. The course controller calls this directio
 
 **One task owns both wheel requests during the run.** At boot, two 50 ms motor tasks run at priority 2 and the serial user task runs at priority 0 with a configured period of 0 ms. The main loop polls the blue switch between scheduler calls. A fresh press with line calibration loaded captures the heading, clears `man_done`, sets `man_go` and `line_go`, and schedules `TaskRace.run()` at priority 1 with a 20 ms period. A held button at reset must be released and pressed again. TaskRace is registered at startup and the blue button initiates its run code.
 
-![Task communication showing the race controller, wheel controllers, serial interface and start switch](assets/diagrams/task-communication.svg)
+![Task communication showing the race controller, wheel controllers, serial interface and start switch](assets/diagrams/Screenshot 2026-12-20 224311.png)
 
 During `S0_LANE`, the race task advances the lane generator it inherited from `TaskLine`. The lane controller consumes the maneuver request and sets `new_line` when it reacquires the target. On that same update, the race task switches to `S1_GARAGE_APPROACH`. The race and line routines share one object, so this handoff needs no second scheduled task and no inter-task completion flag. [Editable task diagram](assets/diagrams/task-communication.drawio)
 
