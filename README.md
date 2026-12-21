@@ -80,13 +80,13 @@ Steering and detection use different tests. Steering uses the normalized weights
 ## Demonstration Videos
 
 Official Romi Run:
-https://www.youtube.com/watch?v=WbEW5gRyDrU  
+<https://www.youtube.com/watch?v=WbEW5gRyDrU>
 
 Additional test run failing to reach CP8:
-https://www.youtube.com/watch?v=Pw1Y2zkK-y4
+<https://www.youtube.com/watch?v=Pw1Y2zkK-y4>
  
 Additional test run failing to reach CP5 and CP8:
-https://www.youtube.com/watch?v=e7ZbPnXCSis
+<https://www.youtube.com/watch?v=e7ZbPnXCSis>
 
 ## Results and Limitations
 
