@@ -34,39 +34,43 @@ Romi records its heading at the start. The course controller calls this directio
 | --- | --- |
 | Differential drive and motor drivers | Independent PWM and direction commands let Romi travel straight, trace an arc or pivot in place. Timer 1 supplies 20 kHz PWM on PA8 (right) and PA9 (left). |
 | Quadrature encoders | Timer 3 reads the right encoder on PB4/PB5 and Timer 8 reads the left on PC6/PC7. The right count sign is inverted so forward travel has the same sign on both sides. Course odometry uses 1,440 counts/revolution and a 0.035 m wheel radius. |
-| Reflectance array | Twelve analog channels span the chassis. Each channel has its own black and white calibration. Normalizing each reading lets the controller use sensor position in millimeters to locate the tape and count dark channels at the cup marker. |
+| Reflectance array | Twelve analog channels span the chassis. Each channel has its own black and white calibration. Sensor 3 had unreliable readings so it was replaced by the average of sensors 2 and 4. Normalizing each reading lets the controller use sensor position in millimeters to locate the tape and count dark channels at the cup marker. |
 | BNO055 IMU | At startup the Nucleo configures the IMU on I²C bus 2 at 400 kHz and restores its calibration profile when available. The race controller reads heading in radians and wraps angle differences so a turn across the angle boundary stays small. |
 | Bump switches | PH1 (left) and PH0 (right) use internal pull-ups. Contact pulls either input low. The bumper driver polls both pins, allowing the course controller to begin its reverse move on the first observed contact. |
-| Start and operator interface | The Nucleo blue button on PC13 supplies an untethered start input. USB serial provides a bench interface for calibration, wheel tests and maneuver commands. |
+| Start and operator interface | The Nucleo blue button on PC13 supplies an untethered start input. USB serial provides an initial bench interface for calibration, wheel tests and maneuver commands, when the full course is run this interface is not shown or used. |
 
 ## Software Design
 
-**One task owns both wheel requests during the run.** At boot, two 50 ms motor tasks run at priority 2 and the serial user task runs at priority 0 with a configured period of 0 ms. The main loop polls the blue switch between scheduler calls. A fresh press with line calibration loaded captures the heading, clears `man_done`, sets `man_go` and `line_go`, and schedules `TaskRace.run()` at priority 1 with a 20 ms period. A held button at reset must be released and pressed again.
+**One task owns both wheel requests during the run.** At boot, two 50 ms motor tasks run at priority 2 and the serial user task runs at priority 0 with a configured period of 0 ms. The main loop polls the blue switch between scheduler calls. A fresh press with line calibration loaded captures the heading, clears `man_done`, sets `man_go` and `line_go`, and schedules `TaskRace.run()` at priority 1 with a 20 ms period. A held button at reset must be released and pressed again. TaskRace is registered at startup and the blue button initiates its run code.
 
 ![Task communication showing the race controller, wheel controllers, serial interface and start switch](assets/diagrams/task-communication.svg)
 
 During `S0_LANE`, the race task advances the lane generator it inherited from `TaskLine`. The lane controller consumes the maneuver request and sets `new_line` when it reacquires the target. On that same update, the race task switches to `S1_GARAGE_APPROACH`. The race and line routines share one object, so this handoff needs no second scheduled task and no inter-task completion flag. [Editable task diagram](assets/diagrams/task-communication.drawio)
 
-**From a line to a steering command.** A white and a black reference scale each sensor reading to 0–1. The controller requires a peak of at least 0.45 and a peak-to-background difference of at least 0.25. It subtracts a floor just above the background, then weights each sensor's position by the remaining signal. That gives a lateral position in millimeters. The steering error is the centroid minus 1.25 mm. The controller filters small changes and immediately accepts a change of sign when the line crosses the center.
+**From a line to a steering command.** Each of the twelve reflectance channels is scaled to 0-1 using its own stored white and black readings. Channel 3 is treated as faulty and replaced with the verage of channels 2 and 4. The steering routing sums the twelve weights. If the sum is below 0.75, Romi has too little signal to steer and drives straight. Otherwise it computes a weighted centroid in millimeters, using each sensor's position across the array (+24 mm on the left to - 24 mm on the right). The steering correction is the line-gain `line_kp` (0.35 at startup) times the centroid plus a fixed 1.0 mm offset. The correction is clamped to plus or minus 0.6 times the commanded speed, so one wheel never reverses during ordinary following. It is subtracted from the left wheel and added to the right, so a line to the left shows the left wheel and turns Romi towards it. Wheel setpoints are capped at plus or minus 15 rad/s. For a short window after Romi first acquires a line (15 control cycles after the lane change, 30 after the garage exit), the controller caps speed at 2.5 rad/s and the correction at plus or minus 1.0 rad/s to prevent a sharp swerve onto the new line.
+
 
 ```python
-base = self.line_command_base
-limit = min(self.line_max_correction, base + self.line_reverse_limit)
-correction = max(-limit, min(limit, self.line_kp.value * self.line_filtered))
-self.set_wheel_speeds(base - correction, base + correction)
+correction = self.line_kp.value * (centroid_mm +1.0)
+correction = max(-max_correction, min(max_correction, correction))
+self.left_sp.value = self.limit_wheel_speed(speed - correction)
+self.right_sp.value = self.limit_wheel_speed(speed + correction)
 ```
 
-On a tight slalom bend, a larger lateral error reduces forward speed. If the line disappears, the controller briefly steers toward its last reliable side for up to 400 ms, then creeps straight. The cup bar has its own test: every active channel must reach 0.80. An ordinary narrow line needs contrast, whereas a wide black bar can cover every channel at once.
+Steering and detection use different tests. Steering uses the normalized weights directly, with no contrast check. A separate detector `line_present()` decides whether a line exists when Romi is searching off the line, such as when leaving the loop and looking for the slalom. It requires a peak weight of at least 0.45 and a contrast of at least 0.25. Other acquisitions are simpler, with the lane change and garage exit line each trigger when the weight sum reaches 1.2. The cup bar is recognized separately, when at least six channels read above 0.5 on two consecutive samples after Romi has traveled 0.1 m from the garage exit. While crossing the bar, Romi drives straight on its exit heading instead of line following. 
 
-**From wheel speed to motor effort.** Each motor task updates its encoder and converts the measured count change per microsecond to rad/s using 1,440 counts per revolution. The PI controller compares measured speed with the wheel's live setpoint, limits the requested voltage to ±7.2 V, and converts it to PWM duty. It accumulates speed error using elapsed time and holds the integral when further integration would push the voltage farther into saturation. Startup settings are `kp = 0.3`, `ki = 0.8`, `line_kp = 0.5`, and `base_speed = 5.0` rad/s. Bench samples contain time, setpoint, measured encoder speed and voltage.
 
-**From a maneuver to its successor.** Each ordinary course-state change records both encoder positions and a timestamp. Distance uses the mean wheel travel since that baseline. Several pivots stop, wait 300 ms, and recheck the heading before releasing the next motion. That final check matters when the wheels reach the target angle while the chassis is still moving. The controller allows three corrective turns. After the lane phase, an active state that exceeds 40 seconds enters `S24_ERROR`.
+**Following the slalom and handling a lost line.** The slalom uses the same steering routine as the rest of the course, but at a fixed 0.5 rad/s. The difference is that the motor speed Kp is raised from its default 0.7 on entering the slalom, so the wheels track the changing setpoints more tightly. If the weight sum falls below 0.75, the controller has no reliable centroid. It does not remember which side the line was last on. It drives both wheels straight at a constant 0.5 rad/s until another line is found. The slalom ends on heading at CP7. Once Romi's heading is within 8° of the initial heading, Romi pivots to a 45° right of the start heading and completes the reverse to the finish.
+
+**From wheel speed to motor effort.** Each motor task updates its encoder and converts the measured count change per microsecond to rad/s using 1,440 counts per revolution. The PI controller compares measured speed with the wheel's live setpoint, limits the requested voltage to ±7.2 V, and converts it to PWM duty. It accumulates speed error using elapsed time and holds the integral when further integration would push the voltage farther into saturation. Startup settings are `kp = 0.3`, `ki = 0.5`, `line_kp = 0.35`, and `base_speed = 5.0` rad/s. Bench samples contain time, setpoint, measured encoder speed and voltage.
+
+**From a maneuver to its successor.** Each ordinary course-state change records both encoder positions and a timestamp. Distance uses the mean wheel travel since that baseline. The CP3, loop enter and exit, and slalom search run through a pivot, stop, wait 300 ms, and recheck the heading before releasing the next motion. The garage section pivots using `turn_to_heading` with sample-count settling. That final check matters when the wheels reach the target angle while the chassis is still moving. The controller allows three corrective turns. After the lane phase, an active state that exceeds 40 seconds enters `S24_ERROR`.
 
 | Course FSM sheet | What to look for |
 | --- | --- |
-| [Lane change and garage entry](assets/diagrams/race-garage.svg) | Distance and heading jointly arm the garage entrance. A settled heading can skip the alignment turn. |
-| [Wall contact and garage exit](assets/diagrams/race-exit.svg) | Bumper contact starts reverse travel. Seeing tape during the exit pivot can skip the straight search. |
-| [Cup detour and loop approach](assets/diagrams/race-cup.svg) | The all-black bar locates the detour. Measured push travel sets the return distance. |
+| [Lane change and garage entry](assets/diagrams/race-garage.svg) | Heading arms the garage entrance. A settled heading can skip the alignment turn if it is within 2°. |
+| [Wall contact and garage exit](assets/diagrams/race-exit.svg) | Bumper contact starts reverse travel. |
+| [Cup detour and loop approach](assets/diagrams/race-cup.svg) | The all-black bar locates the detour. Return is a fixed 0.33 m reverse. |
 | [Loop exit and slalom acquisition](assets/diagrams/race-loop.svg) | Heading arms the exit, and several line-detection paths converge at the slalom. |
 | [Slalom and reverse finish](assets/diagrams/race-finish.svg) | The finish check requires a departure and return to the initial heading. |
 | [Checked pivots and error exits](assets/diagrams/race-pivot.svg) | Shared settle states retry a pivot or stop the course. |
