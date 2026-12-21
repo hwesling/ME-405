@@ -16,16 +16,16 @@ The track presents two different steering problems. On tape, the robot can measu
 
 ## Course Strategy
 
-Romi records its heading at the start. The course controller calls this direction `h0`, with `h90` and `h180` measured 90° and 180° to its right. Reusing these references gives the robot a direction to steer toward when it leaves the tape.
+Romi records its heading at the start. The course controller calls this direction `h0`, with `h90` and `h180` measured 90° and 180° to its right. The garage, wall, exit, and cup headings are offset from h0 or measured headings. The post-cup states use h90 and h180 directly. Reusing these references gives the robot a direction to steer toward when it leaves the tape.
 
 | Segment | How Romi drives | What triggers the next maneuver |
 | --- | --- | --- |
-| Lane change, CP#0 to CP#1 | Follow the tape for 0.16 m. Drive a right arc, then a left arc by commanding different inner and outer wheel speeds. Each arc uses a wheel-count target. | During the second arc, a stripe with sufficient peak and contrast gives a valid centroid. The line controller immediately steers onto it and sets `new_line`. If the second arc ends first, the robot continues a shallow curved search. |
-| Garage approach, past CP#2 | Follow the new lane. Arm the entrance after 0.16 m and look for a heading between 60° and 120° right of the start. | Pivot to `h90` as needed. Stop for 300 ms and check the heading again. When the settled error is within 1°, advance 0.18 m into the garage. |
-| Wall contact and exit | Turn to `h180`, settle, then drive until either bumper closes. Reverse 0.01 m and turn left toward `h90`. | Once the left turn has swept at least 45°, two consecutive valid line readings return control to the tape. If the pivot finishes first, search straight for up to 0.125 m. |
+| Lane change, CP#0 to CP#1 | Follow the tape for 0.16 m. Drive a right arc, then a left arc by commanding different inner and outer wheel speeds. Arc 1 ends at 32° right of start ehading, arc 3 at within 2° of start heading. Both are INU-based. | During the second arc, a line with a total line weight sum greater than or equal to 1.2 gives a valid centroid. The line controller immediately steers onto it and sets `new_line`. If the second arc ends first, the robot continues a straight search, holding 10° right of starting heading at base speed with a 20 second timeout. |
+| Garage approach, past CP#2 | Follow the new line until heading is greater than or equal to 60° right of start. | Pivot to `h90`, or 89° as needed. Within 2° for 3 consecutive samples, advance 0.10 m into the garage. |
+| Wall contact and exit | Turn to `h180`, or turn to garage heading +80° (about 169° right of start) with 2° tolerance and 4 settling samples, then drive until either bumper closes. Reverse 0.01 m and turn left toward `h90`. | Once the left turn has swept at least 45°, two consecutive valid line readings return control to the line,  search straight for up to 0.125 m. |
 | Cup detour and CP#3 | At an all-black bar, advance another 0.030 m, settle, and pivot back to `h0`. Push at 3 rad/s until the measured travel reaches 0.325 m. | Save the actual push distance in `cup_distance`. Reverse that measured distance minus 0.025 m. Pivot to `h90`, advance 0.0875 m, then turn to `h180` for the loop approach. |
 | Loop, CP#4A–CP#4D | Follow the approach for 0.45 m, then reduce the following speed. The loop exit is referenced to `h180`. | Arm the exit once the heading differs from `h180` by at least 45°. Accept a return within 4° or a crossing between two readings. The crossing test excludes the ±π angle wrap. |
-| Slalom, CP#5–CP#6 | Align to `h180`, leave the loop with an 8° left bias, and look for the slalom line after 0.05 m. At 0.125 m without a line, pivot left for another search. | A valid stripe can take over during the pivot, its settling pauses, or the straight search. Once following, arm the finish after a 45° departure from `h0` and start the final turn when the heading returns within 8°. |
+| Slalom, CP#5–CP#6 | Align to `h180`, leave the loop with an 8° left bias, and look for the slalom line after 0.05 m. At 0.125 m without a line, pivot left for another search. | A valid line can take over during the pivot, its settling pauses, or the straight search. Once following, arm the finish after a 45° departure from `h0` and start the final turn when the heading returns within 8°. |
 | Reverse finish, CP#7–CP#8 | Pivot 45° right of the original heading and reverse with heading correction. | At `distance() <= -FINISH_REVERSE_M` (−0.41 m), stop the wheels, clear `line_go`, set `man_done`, and enter `S23_DONE`. |
 
 ## Hardware and Sensors
@@ -47,7 +47,7 @@ Romi records its heading at the start. The course controller calls this directio
 
 During `S0_LANE`, the race task advances the lane generator it inherited from `TaskLine`. The lane controller consumes the maneuver request and sets `new_line` when it reacquires the target. On that same update, the race task switches to `S1_GARAGE_APPROACH`. The race and line routines share one object, so this handoff needs no second scheduled task and no inter-task completion flag. [Editable task diagram](assets/diagrams/task-communication.drawio)
 
-**From a stripe to a steering command.** A white and a black reference scale each sensor reading to 0–1. The controller requires a peak of at least 0.45 and a peak-to-background difference of at least 0.25. It subtracts a floor just above the background, then weights each sensor's position by the remaining signal. That gives a lateral position in millimeters. The steering error is the centroid minus 1.25 mm. The controller filters small changes and immediately accepts a change of sign when the stripe crosses the center.
+**From a line to a steering command.** A white and a black reference scale each sensor reading to 0–1. The controller requires a peak of at least 0.45 and a peak-to-background difference of at least 0.25. It subtracts a floor just above the background, then weights each sensor's position by the remaining signal. That gives a lateral position in millimeters. The steering error is the centroid minus 1.25 mm. The controller filters small changes and immediately accepts a change of sign when the line crosses the center.
 
 ```python
 base = self.line_command_base
@@ -56,7 +56,7 @@ correction = max(-limit, min(limit, self.line_kp.value * self.line_filtered))
 self.set_wheel_speeds(base - correction, base + correction)
 ```
 
-On a tight slalom bend, a larger lateral error reduces forward speed. If the stripe disappears, the controller briefly steers toward its last reliable side for up to 400 ms, then creeps straight. The cup bar has its own test: every active channel must reach 0.80. An ordinary narrow stripe needs contrast, whereas a wide black bar can cover every channel at once.
+On a tight slalom bend, a larger lateral error reduces forward speed. If the line disappears, the controller briefly steers toward its last reliable side for up to 400 ms, then creeps straight. The cup bar has its own test: every active channel must reach 0.80. An ordinary narrow line needs contrast, whereas a wide black bar can cover every channel at once.
 
 **From wheel speed to motor effort.** Each motor task updates its encoder and converts the measured count change per microsecond to rad/s using 1,440 counts per revolution. The PI controller compares measured speed with the wheel's live setpoint, limits the requested voltage to ±7.2 V, and converts it to PWM duty. It accumulates speed error using elapsed time and holds the integral when further integration would push the voltage farther into saturation. Startup settings are `kp = 0.3`, `ki = 0.8`, `line_kp = 0.5`, and `base_speed = 5.0` rad/s. Bench samples contain time, setpoint, measured encoder speed and voltage.
 
@@ -77,12 +77,18 @@ On a tight slalom bend, a larger lateral error reduces forward speed. If the str
 
 ## Demonstration Videos
 
-Recordings for the official run and repeat trials are pending.
-<!-- Replace the sentence above with the official video link and additional trial links. Give each a label and one timestamp showing a maneuver. -->
+Official Romi Run:
+https://studio.youtube.com/video/WbEW5gRyDrU/edit
+
+Additional test run failing to reach CP8:
+https://studio.youtube.com/video/Pw1Y2zkK-y4/edit
+
+Additional test run failing to reach CP5 and CP8:
+https://studio.youtube.com/video/e7ZbPnXCSis/edit
 
 ## Results and Limitations
 
-A host-side test held the start button through reset, released it, then supplied a fresh press. The course task started once. With synthetic line readings, wheel counts, headings, and bumper contact, the packaged coordinator reached S23_DONE through the lane, garage, cup, loop and slalom states and cleared both motor enables. This checks the software handoffs. Physical tracking accuracy and checkpoint times require recorded runs.
+Task race is initiated on startup with the pre installed nucleo Blue Button initiating the course. With line readings, wheel counts, headings, and bumper contact, Romi reached through the lane, garage, cup, loop and slalom states and cleared both motor enables. This checks the software handoffs. Physical tracking accuracy and checkpoint times require recorded runs.
 
 The encoders establish how far the wheels turned during the push. Confirming that the cup landed inside the target requires an outside view. The same distinction applies at the loop: the controller detects a return to its exit heading, while the video shows whether the chassis crossed each required checkpoint. The farthest checkpoint reached, elapsed times and penalties are awaiting recorded trial evidence.
 <!-- Add the farthest official checkpoint, progress repeated in at least two trials, and individual times or penalties from the recordings. -->
