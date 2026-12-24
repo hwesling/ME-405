@@ -1,4 +1,4 @@
-[View the published ME 4305 Romi portfolio](https://hwesling.github.io/ME-405/) · [Browse the project firmware on GitHub](https://github.com/hwesling/ME-405/tree/trin)
+[View the published ME 4305 Romi portfolio](https://hwesling.github.io/ME-405/) · [Browse the project firmware on GitHub](https://github.com/hwesling/ME-405/tree/romi_files)
 
 **MECHA 15 · Trinity Hamilton and Harry Wesling · Cal Poly, San Luis Obispo**
 
